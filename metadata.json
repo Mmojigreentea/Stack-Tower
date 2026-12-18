@@ -1,0 +1,6 @@
+{
+  "name": "ANYLMS Stack Tower",
+  "description": "Precision 3D isometric block-stacking game with GPU shader particles, dynamic atmospheric palettes, and tactile procedural audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

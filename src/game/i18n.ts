@@ -1,0 +1,20 @@
+export const VI_COPY = {
+  title: 'Stack Tower',
+  start: 'Bắt đầu',
+  restart: 'Chơi lại',
+  resume: 'Tiếp tục',
+  toTitle: 'Màn hình chính',
+  paused: 'Tạm dừng',
+  yourScore: 'ĐIỂM CỦA BẠN',
+  score: 'Điểm',
+  streak: 'Chuỗi',
+  perfect: 'Hoàn hảo',
+  fullRestoreReady: 'Khối đầy sẵn sàng',
+  fullRestoreHit: 'Khối đầy!',
+  ariaPause: 'Tạm dừng trò chơi',
+  ariaResume: 'Tiếp tục trò chơi',
+  ariaCanvas: 'Khung trò chơi xếp tháp 3D',
+  webglUnavailableTitle: 'Không thể khởi tạo đồ họa 3D',
+  webglUnavailableBody:
+    'Trình duyệt của bạn đang tắt WebGL hoặc tạm mất ngữ cảnh đồ họa. Hãy tải lại trang để thử lại.',
+} as const;
