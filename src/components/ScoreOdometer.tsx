@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatScoreDisplay } from '../game/stackLogic';
 
 interface ScoreOdometerProps {
   value: number;
@@ -7,7 +8,7 @@ interface ScoreOdometerProps {
 
 /**
  * Compositor-only vertical sliding score counter.
- * Avoids layout reflow while keeping the tactile odometer motion of the original game.
+ * Formats decimal troll scores using Vietnamese decimal comma (e.g. 49,8009).
  */
 export function ScoreOdometer({ value, label }: ScoreOdometerProps) {
   const prevRef = useRef(value);
@@ -26,15 +27,21 @@ export function ScoreOdometer({ value, label }: ScoreOdometerProps) {
     }
   }, [value]);
 
+  const currentText = formatScoreDisplay(value);
+  const leavingText = leaving ? formatScoreDisplay(leaving.val) : '';
+  const isLong = currentText.length >= 5 || leavingText.length >= 5;
+
   return (
     <div
-      className="relative inline-grid place-items-center overflow-hidden px-3 py-1 font-display text-6xl font-extrabold leading-none tracking-tight text-white tabular-nums hud-shadow-strong sm:text-7xl"
-      aria-label={`${label}: ${value}`}
+      className={`relative inline-grid place-items-center overflow-hidden px-3 py-1 font-display font-extrabold leading-none tracking-tight text-white tabular-nums hud-shadow-strong ${
+        isLong ? 'text-5xl sm:text-6xl' : 'text-6xl sm:text-7xl'
+      }`}
+      aria-label={`${label}: ${currentText}`}
       aria-live="polite"
     >
       {/* Invisible sizer keeps horizontal footprint stable across digit transitions */}
       <span className="invisible col-start-1 row-start-1 select-none" aria-hidden="true">
-        {Math.max(value, leaving?.val ?? 0)}
+        {currentText.length >= leavingText.length ? currentText : leavingText}
       </span>
 
       {leaving && (
@@ -46,7 +53,7 @@ export function ScoreOdometer({ value, label }: ScoreOdometerProps) {
             setLeaving((cur) => (cur && cur.key === leaving.key ? null : cur))
           }
         >
-          {leaving.val}
+          {leavingText}
         </span>
       )}
 
@@ -58,7 +65,7 @@ export function ScoreOdometer({ value, label }: ScoreOdometerProps) {
             : 'col-start-1 row-start-1'
         }
       >
-        {value}
+        {currentText}
       </span>
     </div>
   );

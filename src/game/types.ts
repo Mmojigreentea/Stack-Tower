@@ -1,6 +1,33 @@
-export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover' | 'victory';
 
 export type Axis = 'x' | 'z';
+
+/**
+ * 1: edge hesitate & snake-wrap, 2: moving tower, 3: rotated camera orientation,
+ * 4: cursed shatter, 5: hyper speed, 6: slippery surface (paired w/ 5),
+ * 7: vanishing ghost block, 8: random color strobe, 9: continuous screen shake,
+ * 10: fast spinning block, 11: standalone Grade-12 math exam at 30,
+ * 12: troll score ladder (49 -> 50 fake victory -> 100 true victory)
+ */
+export type AsiaModifierId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+
+export type CameraShiftSlot = 'center' | 'left' | 'top' | 'right';
+
+export interface AsiaMotionState {
+  hesitateEnabled: boolean;
+  hesitateTriggered: boolean;
+  hesitateTimer: number;
+  hesitateDuration: number;
+  wrapEnabled: boolean;
+  wrapsRemaining: number;
+  wrapCooldown: number;
+  wrapAxisFlipChance: number;
+}
+
+export interface AsiaDirectorState {
+  consecutiveCounts: Record<AsiaModifierId, number>;
+  turnIndex: number;
+}
 
 export interface RgbTuple {
   r: number;
@@ -93,6 +120,10 @@ export interface ActiveBlockSpec extends BlockSpec {
   swingRadius: number;
   speed: number;
   isFullRestore: boolean;
+  isCursed?: boolean;
+  isSlippery?: boolean;
+  isVanishing?: boolean;
+  asiaModifiers?: AsiaModifierId[];
 }
 
 export interface OverhangSpec {
@@ -131,6 +162,10 @@ export interface OverhangBody {
   hue: number;
   sat: number;
   light: number;
+  /** Remaining horizontal slide duration (seconds) before gravity & tumble engage (Mod 6). */
+  slideTime?: number;
+  slideAxis?: Axis;
+  slideSign?: 1 | -1;
 }
 
 export interface SeamLine {
@@ -148,7 +183,7 @@ export interface StreakState {
   fullRestoreArmed: boolean;
 }
 
-export type PlacementOutcome = 'perfect' | 'restore' | 'sliced' | 'missed';
+export type PlacementOutcome = 'perfect' | 'restore' | 'sliced' | 'missed' | 'cursed' | 'slipped' | 'vanished';
 
 export interface PlacementResult {
   outcome: PlacementOutcome;
@@ -160,7 +195,7 @@ export interface PlacementResult {
   nextStreak: StreakState;
 }
 
-export type CalloutKind = 'perfect' | 'restore';
+export type CalloutKind = 'perfect' | 'restore' | 'cursed' | 'slip';
 
 export interface CalloutEvent {
   id: number;
@@ -176,6 +211,18 @@ export interface ResetSlabPose {
   flash: number;
 }
 
+export interface CelebrationState {
+  kind: 'troll50' | 'victory100';
+  step: 1 | 2 | 3;
+}
+
+export interface MathQuizSummary {
+  id: number;
+  title: string;
+  prompt: string;
+  answerUnit?: string;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   score: number;
@@ -185,4 +232,8 @@ export interface HudSnapshot {
   nextIsRestore: boolean;
   callout: CalloutEvent | null;
   webglError: boolean;
+  asiaMode: boolean;
+  asiaGoal: 50 | 100;
+  mathQuiz: MathQuizSummary | null;
+  celebration: CelebrationState | null;
 }

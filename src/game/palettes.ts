@@ -202,6 +202,109 @@ export const ATMOSPHERE_STAGES: AtmosphereStage[] = [
   },
 ];
 
+/**
+ * Dramatic final-boss atmosphere progression for Asia Mode:
+ * Blood Moon → Molten Ember → Obsidian Plum → Imperial Crimson → Blood Moon.
+ */
+export const BOSS_ATMOSPHERE_STAGES: AtmosphereStage[] = [
+  // 0: Huyết nguyệt — obsidian zenith bleeding into deep crimson-amber horizon
+  {
+    blockHue: 356,
+    blockSat: 0.72,
+    blockLight: 0.5,
+    skyTop: [348, 0.46, 0.13],
+    skyMid: [354, 0.54, 0.26],
+    skyLow: [16, 0.62, 0.42],
+    sunColor: [36, 0.94, 0.72],
+    sunStrength: 0.52,
+    fogColor: [10, 0.52, 0.38],
+    keyColor: [34, 0.96, 0.9],
+    keyIntensity: 1.72,
+    hemiSky: [12, 0.72, 0.72],
+    hemiGround: [342, 0.42, 0.15],
+    hemiIntensity: 0.52,
+    rimColor: [40, 0.95, 0.76],
+    rimIntensity: 0.72,
+    pedestalStone: [346, 0.24, 0.16],
+    pedestalTrim: [38, 0.78, 0.7],
+    sparkleTint: [42, 0.96, 0.82],
+    darkness: 0.94,
+    uiAccent: [356, 0.78, 0.56],
+  },
+  // 1: Lò rèn hoàng kim — dark bronze sky to molten gold fire
+  {
+    blockHue: 28,
+    blockSat: 0.84,
+    blockLight: 0.52,
+    skyTop: [12, 0.42, 0.14],
+    skyMid: [22, 0.58, 0.29],
+    skyLow: [40, 0.68, 0.48],
+    sunColor: [48, 0.98, 0.78],
+    sunStrength: 0.58,
+    fogColor: [34, 0.58, 0.42],
+    keyColor: [42, 0.98, 0.92],
+    keyIntensity: 1.76,
+    hemiSky: [38, 0.82, 0.78],
+    hemiGround: [12, 0.38, 0.14],
+    hemiIntensity: 0.5,
+    rimColor: [14, 0.92, 0.72],
+    rimIntensity: 0.68,
+    pedestalStone: [18, 0.22, 0.17],
+    pedestalTrim: [44, 0.84, 0.74],
+    sparkleTint: [46, 0.98, 0.86],
+    darkness: 0.88,
+    uiAccent: [24, 0.86, 0.54],
+  },
+  // 2: Hắc tử — void indigo-violet crashing into magenta neon-ember
+  {
+    blockHue: 320,
+    blockSat: 0.74,
+    blockLight: 0.52,
+    skyTop: [272, 0.48, 0.12],
+    skyMid: [298, 0.46, 0.24],
+    skyLow: [336, 0.56, 0.4],
+    sunColor: [350, 0.9, 0.72],
+    sunStrength: 0.48,
+    fogColor: [330, 0.48, 0.36],
+    keyColor: [32, 0.94, 0.9],
+    keyIntensity: 1.7,
+    hemiSky: [306, 0.72, 0.76],
+    hemiGround: [270, 0.42, 0.14],
+    hemiIntensity: 0.52,
+    rimColor: [350, 0.94, 0.78],
+    rimIntensity: 0.7,
+    pedestalStone: [278, 0.26, 0.15],
+    pedestalTrim: [340, 0.74, 0.76],
+    sparkleTint: [22, 0.95, 0.86],
+    darkness: 0.96,
+    uiAccent: [338, 0.82, 0.6],
+  },
+  // 3: Chu sa đêm — deep slate-crimson returning cleanly into blood moon
+  {
+    blockHue: 340,
+    blockSat: 0.78,
+    blockLight: 0.5,
+    skyTop: [355, 0.4, 0.13],
+    skyMid: [4, 0.52, 0.27],
+    skyLow: [22, 0.6, 0.44],
+    sunColor: [40, 0.92, 0.76],
+    sunStrength: 0.5,
+    fogColor: [18, 0.5, 0.39],
+    keyColor: [38, 0.94, 0.92],
+    keyIntensity: 1.72,
+    hemiSky: [18, 0.74, 0.74],
+    hemiGround: [350, 0.38, 0.15],
+    hemiIntensity: 0.52,
+    rimColor: [44, 0.92, 0.78],
+    rimIntensity: 0.68,
+    pedestalStone: [352, 0.22, 0.16],
+    pedestalTrim: [40, 0.8, 0.72],
+    sparkleTint: [44, 0.96, 0.84],
+    darkness: 0.92,
+    uiAccent: [4, 0.82, 0.56],
+  },
+];
+
 export function normalizeHue(hue: number): number {
   return ((hue % 360) + 360) % 360;
 }
@@ -271,8 +374,10 @@ export function createSampledAtmosphere(): SampledAtmosphere {
 export function sampleAtmosphere(
   level: number,
   out: SampledAtmosphere = createSampledAtmosphere(),
+  bossMode = false,
 ): SampledAtmosphere {
-  const count = ATMOSPHERE_STAGES.length;
+  const stages = bossMode ? BOSS_ATMOSPHERE_STAGES : ATMOSPHERE_STAGES;
+  const count = stages.length;
   const safeLevel = Math.max(0, level);
   const pos = safeLevel / BLOCKS_PER_STAGE;
   const idxA = Math.floor(pos) % count;
@@ -280,8 +385,8 @@ export function sampleAtmosphere(
   const frac = pos - Math.floor(pos);
   const ease = smoothstep01(frac);
 
-  const a = ATMOSPHERE_STAGES[idxA];
-  const b = ATMOSPHERE_STAGES[idxB];
+  const a = stages[idxA];
+  const b = stages[idxB];
 
   // Keep slab hue stepping steady (linear) between stages so adjacent blocks are evenly differentiated
   out.blockHue = lerpHue(a.blockHue, b.blockHue, frac);

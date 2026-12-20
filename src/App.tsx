@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { Flame, Pause, Play, RotateCcw } from 'lucide-react';
+import { CelebrationOverlay } from './components/CelebrationOverlay';
+import { MathQuizModal } from './components/MathQuizModal';
 import { ScoreOdometer } from './components/ScoreOdometer';
 import { TitleEmblem } from './components/TitleEmblem';
 import { StackTowerEngine } from './game/engine';
 import { VI_COPY } from './game/i18n';
-import { GAME_CONFIG } from './game/stackLogic';
+import { formatScoreDisplay, GAME_CONFIG } from './game/stackLogic';
 import type { GamePhase, HudSnapshot } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -16,12 +18,17 @@ const INITIAL_HUD: HudSnapshot = {
   nextIsRestore: false,
   callout: null,
   webglError: false,
+  asiaMode: false,
+  asiaGoal: 50,
+  mathQuiz: null,
+  celebration: null,
 };
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StackTowerEngine | null>(null);
   const phaseRef = useRef<GamePhase>('title');
+  const blockedRef = useRef(false);
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
 
@@ -39,6 +46,7 @@ export default function App() {
       el,
       (snapshot) => {
         phaseRef.current = snapshot.phase;
+        blockedRef.current = Boolean(snapshot.mathQuiz || snapshot.celebration);
         setHud(snapshot);
       },
       autostart,
@@ -65,9 +73,26 @@ export default function App() {
     engineRef.current?.togglePause();
   }, []);
 
+  const handleToggleAsiaMode = useCallback(() => {
+    engineRef.current?.toggleAsiaMode();
+  }, []);
+
+  const handleSubmitMath = useCallback((raw: string) => {
+    return engineRef.current?.submitMathAnswer(raw) ?? 'invalid';
+  }, []);
+
+  const handleContinueTroll50 = useCallback(() => {
+    engineRef.current?.continueFromTroll50();
+  }, []);
+
+  const handleFinishVictory = useCallback(() => {
+    engineRef.current?.finishVictoryNow();
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (blockedRef.current) return;
       const code = e.code;
       const phase = phaseRef.current;
 
@@ -104,7 +129,7 @@ export default function App() {
 
   const handlePlayfieldPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if (phaseRef.current !== 'playing') return;
+    if (phaseRef.current !== 'playing' || blockedRef.current) return;
     engineRef.current?.dropBlock();
   }, []);
 
@@ -143,12 +168,13 @@ export default function App() {
       {/* Full-viewport pointer-pass-through HUD shell (zero backdrop-filter over WebGL) */}
       <div className="pointer-events-none fixed inset-0 z-20">
         {/* Top-right single pause button (shown only during active play or pause) */}
-        {(hud.phase === 'playing' || hud.phase === 'paused') && (
+        {(hud.phase === 'playing' || hud.phase === 'paused') && !hud.mathQuiz && !hud.celebration && (
           <div className="pointer-events-auto absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))]">
             <button
               type="button"
               tabIndex={-1}
               aria-label={hud.phase === 'paused' ? t.ariaResume : t.ariaPause}
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 e.currentTarget.blur();
@@ -165,10 +191,19 @@ export default function App() {
           </div>
         )}
 
-        {/* Playing HUD: top-center odometer score, 5-pip streak charge, transient callout */}
-        {hud.phase === 'playing' && (
+        {/* Playing HUD: top-center odometer score, optional Asia goal, 3-pip streak charge, transient callout */}
+        {hud.phase === 'playing' && !hud.mathQuiz && !hud.celebration && (
           <div className="absolute inset-x-0 top-[4.6rem] flex flex-col items-center sm:top-[max(1.25rem,3.6vh)]">
             <ScoreOdometer value={hud.score} label={t.score} />
+
+            {hud.asiaMode && (
+              <div
+                data-asia-goal-label="true"
+                className="mt-1 text-xs font-extrabold tracking-wide text-amber-100/95 hud-shadow sm:text-sm"
+              >
+                {t.asiaGoalFormat(hud.asiaGoal)}
+              </div>
+            )}
 
             {/* 3-pip perfect streak meter for Full Block restore */}
             <div
@@ -202,15 +237,25 @@ export default function App() {
             {hud.callout && (
               <div
                 key={hud.callout.id}
-                className={`animate-callout-pop mt-3 font-display text-lg font-extrabold tracking-tight hud-shadow-strong sm:text-xl ${
-                  hud.callout.kind === 'restore' ? 'text-amber-200' : 'text-white'
+                className={`animate-callout-pop mt-3 font-display text-lg font-extrabold tracking-tight sm:text-xl ${
+                  hud.callout.kind === 'restore'
+                    ? 'text-amber-200 hud-shadow-strong'
+                    : hud.callout.kind === 'cursed'
+                      ? 'text-2xl text-rose-200 cursed-callout-shadow sm:text-3xl'
+                      : hud.callout.kind === 'slip'
+                        ? 'text-sky-100 hud-shadow-strong'
+                        : 'text-white hud-shadow-strong'
                 }`}
               >
                 {hud.callout.kind === 'restore'
                   ? t.fullRestoreHit
-                  : hud.callout.combo > 1
-                    ? `${t.perfect} ×${hud.callout.combo}`
-                    : t.perfect}
+                  : hud.callout.kind === 'cursed'
+                    ? t.cursedPenalty
+                    : hud.callout.kind === 'slip'
+                      ? t.slipped
+                      : hud.callout.combo > 1
+                        ? `${t.perfect} ×${hud.callout.combo}`
+                        : t.perfect}
               </div>
             )}
           </div>
@@ -230,7 +275,25 @@ export default function App() {
             </h1>
           </div>
 
-          <div className="pointer-events-auto flex flex-col items-center">
+          <div className="pointer-events-auto flex flex-col items-center gap-3">
+            <button
+              type="button"
+              data-asia-mode="true"
+              aria-pressed={hud.asiaMode}
+              aria-label={t.ariaAsiaMode}
+              onClick={handleToggleAsiaMode}
+              className={`asia-btn flex min-h-11 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border px-6 py-2 text-sm font-extrabold tracking-wide uppercase hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white sm:text-[15px] ${
+                hud.asiaMode ? 'asia-btn-active' : 'asia-btn-inactive'
+              }`}
+            >
+              <Flame
+                className={`h-4 w-4 transition-transform duration-300 ${
+                  hud.asiaMode ? 'scale-115 fill-amber-200 text-amber-200' : 'text-amber-200/90'
+                }`}
+              />
+              {t.asiaMode}
+            </button>
+
             <button
               type="button"
               data-start="true"
@@ -260,7 +323,7 @@ export default function App() {
               <div>
                 <div className="text-xs font-semibold text-[var(--ui-card-muted)]">{t.score}</div>
                 <div className="mt-0.5 font-display text-2xl font-extrabold tabular-nums">
-                  {hud.score}
+                  {formatScoreDisplay(hud.score)}
                 </div>
               </div>
               <div>
@@ -316,7 +379,7 @@ export default function App() {
           </h2>
 
           <div className="animate-score-pop gameover-score-shadow mt-1.5 font-display text-[clamp(4.5rem,18vw,7.25rem)] font-black leading-none tracking-tight text-white tabular-nums">
-            {hud.endScore}
+            {formatScoreDisplay(hud.endScore)}
           </div>
 
           <button
@@ -328,6 +391,20 @@ export default function App() {
             {t.restart}
           </button>
         </div>
+      )}
+
+      {/* Modifier 11: Standalone Grade-12 Math Exam modal at 30 stacks */}
+      {hud.mathQuiz && (
+        <MathQuizModal quiz={hud.mathQuiz} onSubmitAnswer={handleSubmitMath} />
+      )}
+
+      {/* Modifier 12: Fireworks & confetti celebrations at 50 (troll) and 100 (true finale) */}
+      {hud.celebration && (
+        <CelebrationOverlay
+          celebration={hud.celebration}
+          onContinueTroll50={handleContinueTroll50}
+          onFinishVictory={handleFinishVictory}
+        />
       )}
     </main>
   );

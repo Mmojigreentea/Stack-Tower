@@ -8,7 +8,16 @@ import {
   sampleAtmosphere,
 } from './palettes';
 import {
+  MATH_QUESTIONS,
+  isMathAnswerCorrect,
+  parseNumericMathAnswer,
+  pickRandomMathQuestion,
+} from './mathQuestions';
+import {
+  ASIA_MODIFIER_IDS,
   GAME_CONFIG,
+  TROLL_SCORE_LADDER,
+  advanceAsiaScore,
   computeGameOverCamera,
   computeOrthoFrustum,
   computeParticleCountForCut,
@@ -16,11 +25,21 @@ import {
   computeResetSlabPose,
   computeSpeedForLevel,
   computeSwingRadius,
+  computeTowerOffset,
+  createAsiaDirector,
+  createAsiaMotionState,
   createBaseBlock,
   createInitialStreak,
   createNextActiveBlock,
+  drawNextAsiaModifiers,
+  formatScoreDisplay,
+  getCameraRollAngle,
   initOverhangBody,
+  initSlippingBody,
+  penalizeAsiaScore,
+  pickCameraShiftSlot,
   resolvePlacement,
+  stepAsiaBlockMotion,
   stepOscillation,
   stepOverhangBody,
 } from './stackLogic';
@@ -345,4 +364,332 @@ test('sampleAtmosphere wraps cyclically and buildUiThemeVars transitions from br
   assert.ok(parseLightness(duskVars['--ui-card-bg']) <= 25, 'dusk card should be velvet dark');
   assert.ok(parseLightness(dayVars['--ui-gameover-veil']) >= 85, 'day gameover veil should be luminous');
   assert.ok(parseLightness(duskVars['--ui-gameover-veil']) <= 20, 'dusk gameover veil should be dark');
+});
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('drawNextAsiaModifiers mixes 1-2 distinct modifiers and never exceeds 3 consecutive turns across 1..10', () => {
+  const rng = mulberry32(42);
+  const director = createAsiaDirector();
+  const streakCounts: Record<number, number> = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+    6: 0,
+    7: 0,
+    8: 0,
+    9: 0,
+    10: 0,
+  };
+
+  // Warm-up: blocks 1..5 have zero modifiers
+  for (let blockIdx = 1; blockIdx < GAME_CONFIG.asiaStartBlockIndex; blockIdx++) {
+    assert.deepEqual(drawNextAsiaModifiers(director, { blockIndex: blockIdx, rng }), []);
+  }
+
+  let sawMod6Paired = false;
+  for (let turn = 0; turn < 1200; turn++) {
+    const isRestore = turn % 13 === 7;
+    const mods = drawNextAsiaModifiers(director, {
+      isFullRestore: isRestore,
+      blockIndex: 6 + turn,
+      rng,
+    });
+    assert.ok(mods.length >= 1 && mods.length <= GAME_CONFIG.asiaMaxActiveModifiers);
+    assert.equal(new Set(mods).size, mods.length, 'modifiers must be distinct');
+    if (mods.includes(6)) {
+      assert.equal(mods.includes(5), true, 'Modifier 6 must only spawn paired with Modifier 5');
+      sawMod6Paired = true;
+    }
+    if (isRestore) {
+      assert.equal(mods.includes(4), false, 'cursed block must not spawn on full restore');
+      assert.equal(mods.includes(6), false, 'slippery block must not spawn on full restore');
+      assert.equal(mods.includes(7), false, 'vanish block must not spawn on full restore');
+    }
+
+    for (const id of ASIA_MODIFIER_IDS) {
+      streakCounts[id] = mods.includes(id) ? streakCounts[id] + 1 : 0;
+      assert.ok(
+        streakCounts[id] <= GAME_CONFIG.asiaMaxConsecutiveModifier,
+        `modifier ${id} exceeded 3 consecutive turns on turn ${turn}`,
+      );
+    }
+  }
+  assert.equal(sawMod6Paired, true, 'expected Modifier 6 paired with Modifier 5 to appear');
+});
+
+test('Asia Mode shrinks blocks slightly by default, restores on 3-streak, and boosts hyper speed', () => {
+  const base = createBaseBlock(0, true);
+  const active = createNextActiveBlock(base, false, -1, {
+    asiaMode: true,
+    asiaModifiers: [5],
+    bossAtmosphere: true,
+  });
+
+  assert.ok(Math.abs(active.width - (base.width - GAME_CONFIG.asiaDefaultShrink)) < 1e-9);
+  assert.ok(Math.abs(active.depth - (base.depth - GAME_CONFIG.asiaDefaultShrink)) < 1e-9);
+  assert.ok(active.speed > GAME_CONFIG.baseSpeed * 2.5, 'hyper speed should be dramatically faster');
+
+  // Perfect drop in Asia Mode still uses the slightly smaller block size and counts toward 3-streak
+  let target = base;
+  let streak = createInitialStreak();
+  for (let i = 1; i <= 3; i++) {
+    const blk = createNextActiveBlock(target, false, -1, { asiaMode: true, asiaModifiers: [] });
+    blk.cx = target.cx;
+    blk.cz = target.cz;
+    const res = resolvePlacement(blk, target, streak);
+    assert.equal(res.outcome, 'perfect');
+    assert.ok(res.placed!.width <= target.width - GAME_CONFIG.asiaDefaultShrink + 1e-9);
+    streak = res.nextStreak;
+    target = res.placed!;
+  }
+  assert.equal(streak.fullRestoreArmed, true);
+
+  // Restore block resets size back to baseSize
+  const restore = createNextActiveBlock(target, true, 1, { asiaMode: true, asiaModifiers: [3] });
+  assert.equal(restore.width, GAME_CONFIG.baseSize);
+  assert.equal(restore.depth, GAME_CONFIG.baseSize);
+});
+
+test('Modifier 4 cursed placement returns cursed outcome, preserves streak, and targets block below', () => {
+  const target = createBaseBlock(0, true);
+  const streak = { streakPips: 2, combo: 2, fullRestoreArmed: false };
+  const cursed = createNextActiveBlock(target, false, -1, { asiaMode: true, asiaModifiers: [4] });
+  assert.equal(cursed.isCursed, true);
+  cursed.cx = target.cx;
+
+  const res = resolvePlacement(cursed, target, streak);
+  assert.equal(res.outcome, 'cursed');
+  assert.equal(res.placed, null);
+  assert.ok(res.overhang !== null);
+  assert.equal(res.overhang!.cy, target.cy);
+  assert.equal(res.nextStreak.streakPips, 2);
+  assert.equal(res.nextStreak.combo, 2);
+});
+
+test('Modifier 1 hesitation and snake-wrap execute cleanly without escaping axis', () => {
+  const base = createBaseBlock(0, true);
+  const block = createNextActiveBlock(base, false, -1, { asiaMode: true, asiaModifiers: [1] });
+  // Place right at leading edge moving inward to trigger hesitation
+  block.cx = -(base.width + block.width) * 0.5;
+  block.direction = 1;
+  const motion = createAsiaMotionState([1], () => 0.1);
+  motion.hesitateEnabled = true;
+  motion.hesitateDuration = 0.25;
+
+  const hes = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.016, () => 0.5);
+  assert.equal(hes.hesitating, true);
+  assert.equal(hes.wrapped, false);
+
+  // Advance past hesitation and trigger snake-wrap with axis flip
+  stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.3, () => 0.5);
+  motion.wrapEnabled = true;
+  motion.wrapsRemaining = 1;
+  motion.wrapCooldown = 0;
+  motion.wrapAxisFlipChance = 1;
+  block.cx = block.swingRadius * 0.9;
+  block.direction = 1;
+
+  const wrap = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.016, () => 0.1);
+  assert.equal(wrap.wrapped, true);
+  assert.equal(wrap.axisFlipped, true);
+  assert.equal(block.axis, 'z');
+});
+
+test('Modifier 2 moving tower stays strictly on active axis within [-swingRadius, +swingRadius]', () => {
+  const radius = 12.6;
+  for (let i = 0; i < 12; i++) {
+    const phase = (i / 12) * Math.PI * 2;
+    const ox = computeTowerOffset('x', radius, phase);
+    assert.equal(ox.z, 0);
+    assert.ok(Math.abs(ox.x) <= radius + 1e-9);
+
+    const oz = computeTowerOffset('z', radius, phase);
+    assert.equal(oz.x, 0);
+    assert.ok(Math.abs(oz.z) <= radius + 1e-9);
+  }
+});
+
+test('Modifier 3 camera roll cycles between left (-90°), top (180°), and right (+90°) tower orientations', () => {
+  const rng = mulberry32(7);
+  let prev = pickCameraShiftSlot('center', rng);
+  for (let i = 0; i < 20; i++) {
+    const next = pickCameraShiftSlot(prev, rng);
+    assert.notEqual(next, prev);
+    assert.notEqual(next, 'center');
+    prev = next;
+  }
+  assert.equal(getCameraRollAngle('center'), 0);
+  assert.equal(getCameraRollAngle('left'), -Math.PI * 0.5);
+  assert.equal(getCameraRollAngle('right'), Math.PI * 0.5);
+  assert.equal(getCameraRollAngle('top'), Math.PI);
+});
+
+test('Modifier 5 hyper speed spawns less frequently than other modifiers', () => {
+  const rng = mulberry32(123);
+  const director = createAsiaDirector();
+  const counts: Record<number, number> = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+    6: 0,
+    7: 0,
+    8: 0,
+    9: 0,
+    10: 0,
+  };
+  for (let i = 0; i < 2000; i++) {
+    const mods = drawNextAsiaModifiers(director, { blockIndex: 6 + i, rng });
+    for (const m of mods) counts[m] += 1;
+  }
+  const avgStandard = (counts[1] + counts[2] + counts[3]) / 3;
+  assert.ok(counts[5] > 0, 'Modifier 5 should still appear');
+  assert.ok(
+    counts[5] < avgStandard * 0.65,
+    `expected Mod 5 (${counts[5]}) to be noticeably rarer than avg standard (${avgStandard.toFixed(1)})`,
+  );
+});
+
+test('Modifier 6 slippery block preserves streak, slides horizontally by momentum, then falls', () => {
+  const target = createBaseBlock(0, true);
+  const streak = { streakPips: 2, combo: 2, fullRestoreArmed: false };
+  const slip = createNextActiveBlock(target, false, -1, {
+    asiaMode: true,
+    asiaModifiers: [5, 6],
+  });
+  assert.equal(slip.isSlippery, true);
+  slip.cx = target.cx;
+
+  const res = resolvePlacement(slip, target, streak);
+  assert.equal(res.outcome, 'slipped');
+  assert.equal(res.placed, null);
+  assert.ok(res.overhang !== null);
+  assert.deepEqual(res.nextStreak, streak);
+
+  const body = makeEmptyOverhang();
+  initSlippingBody(body, res.overhang!, slip.speed, target.width, target.cx);
+  assert.ok((body.slideTime ?? 0) > 0);
+  const startY = body.y;
+  const startX = body.x;
+  stepOverhangBody(body, 0.04, -30);
+  assert.equal(body.y, startY, 'should glide horizontally before dropping');
+  assert.ok(body.x > startX, 'should glide in direction of velocity');
+
+  let fell = false;
+  for (let i = 0; i < 40; i++) {
+    stepOverhangBody(body, 0.05, -30);
+    if (body.y < startY - 2) {
+      fell = true;
+      break;
+    }
+  }
+  assert.equal(fell, true, 'expected block to tip off edge and fall');
+});
+
+test('Modifier 7 vanishing block disappears harmlessly on hit and causes no penalty on miss', () => {
+  const target = createBaseBlock(0, true);
+  const streak = { streakPips: 2, combo: 2, fullRestoreArmed: false };
+  const ghost = createNextActiveBlock(target, false, -1, {
+    asiaMode: true,
+    asiaModifiers: [7],
+  });
+  assert.equal(ghost.isVanishing, true);
+
+  ghost.cx = target.cx;
+  const hitRes = resolvePlacement(ghost, target, streak);
+  assert.equal(hitRes.outcome, 'vanished');
+  assert.equal(hitRes.placed, null);
+  assert.equal(hitRes.overhang, null);
+  assert.deepEqual(hitRes.nextStreak, streak);
+
+  ghost.cx = 99;
+  const missRes = resolvePlacement(ghost, target, streak);
+  assert.equal(missRes.outcome, 'vanished');
+  assert.equal(missRes.placed, null);
+  assert.ok(missRes.overhang !== null);
+  assert.deepEqual(missRes.nextStreak, streak);
+});
+
+test('Modifier 11 math bank contains all 11 exact problems and validates VN/EN answers', () => {
+  assert.equal(MATH_QUESTIONS.length, 11);
+  const expectedAnswers = [
+    { id: 1, inputs: ['779', '779 triệu đồng'] },
+    { id: 2, inputs: ['-2,8', '-2.8', '−2,8'] },
+    { id: 3, inputs: ['6'] },
+    { id: 4, inputs: ['6', '6 phút'] },
+    { id: 5, inputs: ['160', '160 nghìn đồng/tháng'] },
+    { id: 6, inputs: ['2'] },
+    { id: 7, inputs: ['62,5', '62.5', '62,5 phần ăn/ngày'] },
+    { id: 8, inputs: ['4'] },
+    { id: 9, inputs: ['12'] },
+    { id: 10, inputs: ['1250', '1 250', '1250 nghìn đồng'] },
+    { id: 11, inputs: ['19'] },
+  ];
+
+  for (const row of expectedAnswers) {
+    const q = MATH_QUESTIONS.find((item) => item.id === row.id);
+    assert.ok(q, `missing question ${row.id}`);
+    for (const raw of row.inputs) {
+      assert.equal(isMathAnswerCorrect(q, raw), true, `Q${row.id} should accept "${raw}"`);
+    }
+    assert.equal(isMathAnswerCorrect(q, String(q.expectedValue + 1)), false);
+  }
+
+  assert.equal(parseNumericMathAnswer(''), null);
+  assert.equal(parseNumericMathAnswer('abc'), null);
+  assert.equal(pickRandomMathQuestion(() => 0).id, 1);
+  assert.equal(pickRandomMathQuestion(() => 0.9999).id, 11);
+});
+
+test('Modifier 12 troll score ladder advances 49 -> 49,1..49,9999 -> 50 and formats with VN comma', () => {
+  const expected = [49, 49.1, 49.2, 49.4, 49.64, 49.79, 49.8009, 49.9, 49.99, 49.999, 49.9999, 50];
+  assert.deepEqual([...TROLL_SCORE_LADDER], expected);
+
+  let s = 48;
+  const sequence: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    s = advanceAsiaScore(s, true, 50);
+    sequence.push(s);
+  }
+  assert.deepEqual(sequence, expected);
+  assert.equal(formatScoreDisplay(49.8009), '49,8009');
+  assert.equal(formatScoreDisplay(49.9999), '49,9999');
+  assert.equal(formatScoreDisplay(50), '50');
+
+  // After goal expands to 100, advance continues +1 normally
+  assert.equal(advanceAsiaScore(50, true, 100), 51);
+  // Normal mode ignores troll ladder completely
+  assert.equal(advanceAsiaScore(49, false, 50), 50);
+});
+
+test('Modifier 4 cursed penalty steps back troll decimals inside (49,50) and subtracts 1 at or below 49', () => {
+  assert.equal(penalizeAsiaScore(49.9999, true, 50), 49.999);
+  assert.equal(penalizeAsiaScore(49.9, true, 50), 49.8009);
+  assert.equal(penalizeAsiaScore(49.8009, true, 50), 49.79);
+  assert.equal(penalizeAsiaScore(49.1, true, 50), 49);
+  assert.equal(penalizeAsiaScore(49, true, 50), 48);
+  assert.equal(penalizeAsiaScore(48, true, 50), 47);
+  assert.equal(penalizeAsiaScore(60, true, 100), 59);
+});
+
+test('Modifier 11 and 12 never enter random Asia modifier draw pool', () => {
+  const director = createAsiaDirector();
+  for (let i = 6; i < 200; i++) {
+    const drawn = drawNextAsiaModifiers(director, { blockIndex: i });
+    assert.ok(!drawn.includes(11), 'Mod 11 must never be randomly mixed');
+    assert.ok(!drawn.includes(12), 'Mod 12 must never be randomly mixed');
+  }
 });
