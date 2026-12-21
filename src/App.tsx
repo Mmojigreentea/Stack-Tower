@@ -58,6 +58,7 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [trollPopup, setTrollPopup] = useState<{ id: number; item: TrollImageItem } | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     document.documentElement.lang = 'vi';
@@ -100,6 +101,10 @@ export default function App() {
           }
           setTrollPopup(null);
         }
+
+        if (snapshot.phase === 'title' && prevPhase !== 'title') {
+          setRetryCount(0);
+        }
       },
       autostart,
     );
@@ -116,6 +121,9 @@ export default function App() {
 
   const handleStart = useCallback(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
+    if (phaseRef.current === 'gameover') {
+      setRetryCount((prev) => prev + 1);
+    }
     engineRef.current?.startGame(false);
   }, []);
 
@@ -465,6 +473,13 @@ export default function App() {
           >
             {t.restart}
           </button>
+
+          <p
+            data-retry-count="true"
+            className="animate-btn-rise gameover-label-shadow mt-3 text-xs font-semibold tracking-[0.02em] text-white/85 tabular-nums sm:text-sm"
+          >
+            {t.retryCount(retryCount)}
+          </p>
         </div>
       )}
 

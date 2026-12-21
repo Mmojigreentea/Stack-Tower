@@ -6,6 +6,7 @@ export const VI_COPY = {
   toTitle: 'Màn hình chính',
   paused: 'Tạm dừng',
   yourScore: 'ĐIỂM CỦA BẠN',
+  retryCount: (count: number) => `Số lần thử: ${count}`,
   score: 'Điểm',
   streak: 'Chuỗi',
   perfect: 'Hoàn hảo',
