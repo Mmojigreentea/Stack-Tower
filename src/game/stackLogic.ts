@@ -56,10 +56,10 @@ export const GAME_CONFIG = {
   perfectThreshold: 0.38,
   minSliver: 0.14,
   streakForRestore: 3,
-  asiaDefaultShrink: 0.36,
-  asiaMaxShrink: 0.72,
-  asiaShrinkPerLevel: 0.014,
-  asiaMinBlockSize: 1.6,
+  asiaDefaultShrink: 0.48,
+  asiaMaxShrink: 0.88,
+  asiaShrinkPerLevel: 0.018,
+  asiaMinBlockSize: 1.48,
   asiaHyperSpeedMultiplier: 2.75,
   asiaMaxActiveModifiers: 2,
   asiaPerfectStreakFor3Mods: 5,
@@ -70,11 +70,11 @@ export const GAME_CONFIG = {
   asiaSlipPairChance: 0.48,
   asiaSpinSpeed: 10.5,
   asiaStrobeInterval: 0.06,
-  asiaNormalWaitGraceSec: 1.0,
-  asiaNormalWaitRampPerSec: 0.34,
-  asiaNormalWaitMaxMult: 2.35,
-  asiaNormalHeightRampPerLevel: 0.008,
-  asiaNormalHeightMaxMult: 1.45,
+  asiaNormalWaitGraceSec: 0.6,
+  asiaNormalWaitRampPerSec: 0.62,
+  asiaNormalWaitMaxMult: 2.65,
+  asiaNormalHeightRampPerLevel: 0.012,
+  asiaNormalHeightMaxMult: 1.55,
   asiaMathTriggerScore: 30,
   asiaTroll29TriggerScore: 29,
   asiaTroll29FinalScore: 29.99999,
@@ -732,6 +732,7 @@ export function createNextActiveBlock(
     asiaModifiers?: AsiaModifierId[];
     bossAtmosphere?: boolean;
     baseSpeed?: number;
+    overrideSize?: { width: number; depth: number };
   },
 ): ActiveBlockSpec {
   const asiaMode = Boolean(options?.asiaMode);
@@ -744,6 +745,9 @@ export function createNextActiveBlock(
   if (isFullRestore) {
     width = GAME_CONFIG.baseSize;
     depth = GAME_CONFIG.baseSize;
+  } else if (options?.overrideSize) {
+    width = Math.max(GAME_CONFIG.asiaMinBlockSize, options.overrideSize.width);
+    depth = Math.max(GAME_CONFIG.asiaMinBlockSize, options.overrideSize.depth);
   } else if (asiaMode) {
     const shrink = computeAsiaShrinkAmount(target.index);
     width = Math.max(GAME_CONFIG.asiaMinBlockSize, target.width - shrink);

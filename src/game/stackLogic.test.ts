@@ -484,6 +484,17 @@ test('Modifier 4 cursed placement returns cursed outcome, preserves streak, and 
   assert.equal(res.overhang!.cy, target.cy);
   assert.equal(res.nextStreak.streakPips, 2);
   assert.equal(res.nextStreak.combo, 2);
+
+  // Next active block spawned after shattering a wider block keeps the smaller placed cursed block size
+  const wideSurviving = { ...createBaseBlock(5, true), width: 9.2, depth: 8.8 };
+  const smallPlaced = { width: 2.6, depth: 3.1 };
+  const afterCursed = createNextActiveBlock(wideSurviving, false, -1, {
+    asiaMode: true,
+    asiaModifiers: [2],
+    overrideSize: smallPlaced,
+  });
+  assert.equal(afterCursed.width, smallPlaced.width);
+  assert.equal(afterCursed.depth, smallPlaced.depth);
 });
 
 test('Modifier 1 hesitates longer, flies backward, then fires multiple snake-wrap teleports', () => {

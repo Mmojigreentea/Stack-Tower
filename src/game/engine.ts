@@ -1255,7 +1255,10 @@ export class StackTowerEngine {
     return 'wrong';
   }
 
-  private spawnNextActive(forcedSide?: 1 | -1): void {
+  private spawnNextActive(
+    forcedSide?: 1 | -1,
+    overrideSize?: { width: number; depth: number },
+  ): void {
     const target = this.blocks[this.blocks.length - 1];
     if (!target) return;
 
@@ -1287,6 +1290,7 @@ export class StackTowerEngine {
       asiaMode: triggerMath ? false : this.asiaMode,
       asiaModifiers: triggerMath ? [] : modifiers,
       bossAtmosphere: this.asiaMode,
+      overrideSize: triggerMath ? undefined : overrideSize,
     });
     if (triggerMath) {
       active.cx = target.cx;
@@ -1534,7 +1538,7 @@ export class StackTowerEngine {
         return;
       }
 
-      this.spawnNextActive();
+      this.spawnNextActive(undefined, { width: active.width, depth: active.depth });
       this.syncBodyState();
       this.emitHud();
       return;

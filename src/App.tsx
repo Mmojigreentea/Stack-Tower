@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Flame, Pause, Play, RotateCcw } from 'lucide-react';
+import cryingBlueImg from './assets/troll/crying-blue.png';
+import holdingLaughBlueImg from './assets/troll/holding-laugh-blue.png';
+import laughingBlueImg from './assets/troll/laughing-blue.png';
 import { CelebrationOverlay } from './components/CelebrationOverlay';
 import { MathQuizModal } from './components/MathQuizModal';
 import { ScoreOdometer } from './components/ScoreOdometer';
@@ -16,15 +19,15 @@ interface TrollImageItem {
 
 const TROLL_RETRY_IMAGES: readonly TrollImageItem[] = [
   {
-    src: '/assets/aistudio/crying-blue-Photoroom_564c9e16.png',
+    src: cryingBlueImg,
     sizeClass: 'h-[56.5%] w-[56.5%]',
   },
   {
-    src: '/assets/aistudio/images__2_-Photoroom_16c1a1c1.png',
+    src: laughingBlueImg,
     sizeClass: 'h-[57%] w-[57%]',
   },
   {
-    src: '/assets/aistudio/images__1_-Photoroom_240fa415.png',
+    src: holdingLaughBlueImg,
     sizeClass: 'h-full w-full',
   },
 ];
@@ -431,8 +434,27 @@ export default function App() {
             {t.yourScore}
           </h2>
 
-          <div className="animate-score-pop gameover-score-shadow mt-1.5 font-display text-[clamp(4.5rem,18vw,7.25rem)] font-black leading-none tracking-tight text-white tabular-nums">
-            {formatScoreDisplay(hud.endScore)}
+          <div className="relative mt-1.5 flex items-center justify-center">
+            <div className="animate-score-pop gameover-score-shadow font-display text-[clamp(4.5rem,18vw,7.25rem)] font-black leading-none tracking-tight text-white tabular-nums">
+              {formatScoreDisplay(hud.endScore)}
+            </div>
+
+            {/* Troll popup: anchored dead-center over the score digits across every viewport */}
+            {trollPopup && (
+              <div
+                key={trollPopup.id}
+                data-troll-popup="true"
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-1/2 z-50 flex h-[clamp(11.25rem,45vw,18.5rem)] w-[clamp(11.25rem,45vw,18.5rem)] -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+              >
+                <img
+                  src={trollPopup.item.src}
+                  alt=""
+                  draggable={false}
+                  className={`animate-troll-pop ${trollPopup.item.sizeClass} object-contain drop-shadow-[0_24px_48px_rgba(0,0,0,0.45)] select-none`}
+                />
+              </div>
+            )}
           </div>
 
           <button
@@ -443,25 +465,6 @@ export default function App() {
           >
             {t.restart}
           </button>
-        </div>
-      )}
-
-      {/* Troll popup: flashes 1 of 3 random mocking images directly on the Game Over screen */}
-      {hud.phase === 'gameover' && trollPopup && (
-        <div
-          key={trollPopup.id}
-          data-troll-popup="true"
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center"
-        >
-          <div className="flex h-[clamp(14rem,46vmin,26rem)] w-[clamp(14rem,46vmin,26rem)] items-center justify-center">
-            <img
-              src={trollPopup.item.src}
-              alt=""
-              draggable={false}
-              className={`animate-troll-pop ${trollPopup.item.sizeClass} object-contain drop-shadow-[0_24px_48px_rgba(0,0,0,0.45)] select-none`}
-            />
-          </div>
         </div>
       )}
 
