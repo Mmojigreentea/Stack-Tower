@@ -3,21 +3,28 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover' | 'victory';
 export type Axis = 'x' | 'z';
 
 /**
- * 1: edge hesitate & snake-wrap, 2: moving tower, 3: rotated camera orientation,
+ * 1: edge hesitate, reverse retreat & rapid snake-wrap, 2: moving tower, 3: rotated camera orientation,
  * 4: cursed shatter, 5: hyper speed, 6: slippery surface (paired w/ 5),
  * 7: vanishing ghost block, 8: random color strobe, 9: continuous screen shake,
- * 10: fast spinning block, 11: standalone Grade-12 math exam at 30,
- * 12: troll score ladder (49 -> 50 fake victory -> 100 true victory)
+ * 10: fast spinning block, 11: standalone Grade-12 math exam on final stack 29,99999 -> 30,
+ * 12: troll score ladders (29 -> 30 & 49 -> 50 fake victory -> 100 true victory)
  */
 export type AsiaModifierId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 export type CameraShiftSlot = 'center' | 'left' | 'top' | 'right';
 
 export interface AsiaMotionState {
+  triggerMode: 'immediate' | 'afterPass';
+  hasPassedOnce: boolean;
+  crossedCenter: boolean;
   hesitateEnabled: boolean;
   hesitateTriggered: boolean;
+  hesitatesRemaining: number;
   hesitateTimer: number;
   hesitateDuration: number;
+  retreatTimer: number;
+  retreatDuration: number;
+  postHesitateWraps: number;
   wrapEnabled: boolean;
   wrapsRemaining: number;
   wrapCooldown: number;

@@ -9,6 +9,26 @@ import { VI_COPY } from './game/i18n';
 import { formatScoreDisplay, GAME_CONFIG } from './game/stackLogic';
 import type { GamePhase, HudSnapshot } from './game/types';
 
+interface TrollImageItem {
+  src: string;
+  sizeClass: string;
+}
+
+const TROLL_RETRY_IMAGES: readonly TrollImageItem[] = [
+  {
+    src: '/assets/aistudio/crying-blue-Photoroom_564c9e16.png',
+    sizeClass: 'h-[56.5%] w-[56.5%]',
+  },
+  {
+    src: '/assets/aistudio/images__2_-Photoroom_16c1a1c1.png',
+    sizeClass: 'h-[57%] w-[57%]',
+  },
+  {
+    src: '/assets/aistudio/images__1_-Photoroom_240fa415.png',
+    sizeClass: 'h-full w-full',
+  },
+];
+
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   score: 0,
@@ -30,7 +50,11 @@ export default function App() {
   const phaseRef = useRef<GamePhase>('title');
   const blockedRef = useRef(false);
 
+  const lastTrollIdxRef = useRef(-1);
+  const trollTimerRef = useRef<number | null>(null);
+
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [trollPopup, setTrollPopup] = useState<{ id: number; item: TrollImageItem } | null>(null);
 
   useEffect(() => {
     document.documentElement.lang = 'vi';
@@ -45,15 +69,43 @@ export default function App() {
     const engine = new StackTowerEngine(
       el,
       (snapshot) => {
+        const prevPhase = phaseRef.current;
         phaseRef.current = snapshot.phase;
         blockedRef.current = Boolean(snapshot.mathQuiz || snapshot.celebration);
         setHud(snapshot);
+
+        if (snapshot.phase === 'gameover' && prevPhase !== 'gameover') {
+          let idx = Math.floor(Math.random() * TROLL_RETRY_IMAGES.length);
+          if (TROLL_RETRY_IMAGES.length > 1 && idx === lastTrollIdxRef.current) {
+            idx =
+              (idx + 1 + Math.floor(Math.random() * (TROLL_RETRY_IMAGES.length - 1))) %
+              TROLL_RETRY_IMAGES.length;
+          }
+          lastTrollIdxRef.current = idx;
+          const nextId = Date.now() + Math.floor(Math.random() * 1000);
+          setTrollPopup({ id: nextId, item: TROLL_RETRY_IMAGES[idx] });
+          if (trollTimerRef.current !== null) {
+            window.clearTimeout(trollTimerRef.current);
+          }
+          trollTimerRef.current = window.setTimeout(() => {
+            setTrollPopup((cur) => (cur && cur.id === nextId ? null : cur));
+          }, 1880);
+        } else if (snapshot.phase !== 'gameover' && prevPhase === 'gameover') {
+          if (trollTimerRef.current !== null) {
+            window.clearTimeout(trollTimerRef.current);
+            trollTimerRef.current = null;
+          }
+          setTrollPopup(null);
+        }
       },
       autostart,
     );
     engineRef.current = engine;
 
     return () => {
+      if (trollTimerRef.current !== null) {
+        window.clearTimeout(trollTimerRef.current);
+      }
       engineRef.current = null;
       engine.dispose();
     };
@@ -128,6 +180,7 @@ export default function App() {
   }, [handleStart, handleTogglePause]);
 
   const handlePlayfieldPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (phaseRef.current !== 'playing' || blockedRef.current) return;
     engineRef.current?.dropBlock();
@@ -390,6 +443,25 @@ export default function App() {
           >
             {t.restart}
           </button>
+        </div>
+      )}
+
+      {/* Troll popup: flashes 1 of 3 random mocking images directly on the Game Over screen */}
+      {hud.phase === 'gameover' && trollPopup && (
+        <div
+          key={trollPopup.id}
+          data-troll-popup="true"
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center"
+        >
+          <div className="flex h-[clamp(14rem,46vmin,26rem)] w-[clamp(14rem,46vmin,26rem)] items-center justify-center">
+            <img
+              src={trollPopup.item.src}
+              alt=""
+              draggable={false}
+              className={`animate-troll-pop ${trollPopup.item.sizeClass} object-contain drop-shadow-[0_24px_48px_rgba(0,0,0,0.45)] select-none`}
+            />
+          </div>
         </div>
       )}
 

@@ -16,8 +16,12 @@ import {
 import {
   ASIA_MODIFIER_IDS,
   GAME_CONFIG,
+  TROLL_29_SCORE_LADDER,
   TROLL_SCORE_LADDER,
   advanceAsiaScore,
+  computeAsiaMaxModifiersForCombo,
+  computeAsiaNormalSpeedMultiplier,
+  computeAsiaShrinkAmount,
   computeGameOverCamera,
   computeOrthoFrustum,
   computeParticleCountForCut,
@@ -25,6 +29,7 @@ import {
   computeResetSlabPose,
   computeSpeedForLevel,
   computeSwingRadius,
+  computeTestBoostScore,
   computeTowerOffset,
   createAsiaDirector,
   createAsiaMotionState,
@@ -36,6 +41,7 @@ import {
   getCameraRollAngle,
   initOverhangBody,
   initSlippingBody,
+  isMathQuizTriggerScore,
   penalizeAsiaScore,
   pickCameraShiftSlot,
   resolvePlacement,
@@ -398,19 +404,21 @@ test('drawNextAsiaModifiers mixes 1-2 distinct modifiers and never exceeds 3 con
     assert.deepEqual(drawNextAsiaModifiers(director, { blockIndex: blockIdx, rng }), []);
   }
 
-  let sawMod6Paired = false;
+  let sawMod6WithNon5 = false;
   for (let turn = 0; turn < 1200; turn++) {
     const isRestore = turn % 13 === 7;
+    const blockIndex = 6 + turn;
     const mods = drawNextAsiaModifiers(director, {
       isFullRestore: isRestore,
-      blockIndex: 6 + turn,
+      blockIndex,
+      score: 10,
       rng,
     });
     assert.ok(mods.length >= 1 && mods.length <= GAME_CONFIG.asiaMaxActiveModifiers);
     assert.equal(new Set(mods).size, mods.length, 'modifiers must be distinct');
     if (mods.includes(6)) {
-      assert.equal(mods.includes(5), true, 'Modifier 6 must only spawn paired with Modifier 5');
-      sawMod6Paired = true;
+      assert.ok(mods.length >= 2, 'Modifier 6 should pair with at least one other modifier');
+      if (!mods.includes(5)) sawMod6WithNon5 = true;
     }
     if (isRestore) {
       assert.equal(mods.includes(4), false, 'cursed block must not spawn on full restore');
@@ -426,7 +434,7 @@ test('drawNextAsiaModifiers mixes 1-2 distinct modifiers and never exceeds 3 con
       );
     }
   }
-  assert.equal(sawMod6Paired, true, 'expected Modifier 6 paired with Modifier 5 to appear');
+  assert.equal(sawMod6WithNon5, true, 'expected Modifier 6 to pair with modifiers other than 5');
 });
 
 test('Asia Mode shrinks blocks slightly by default, restores on 3-streak, and boosts hyper speed', () => {
@@ -478,33 +486,45 @@ test('Modifier 4 cursed placement returns cursed outcome, preserves streak, and 
   assert.equal(res.nextStreak.combo, 2);
 });
 
-test('Modifier 1 hesitation and snake-wrap execute cleanly without escaping axis', () => {
+test('Modifier 1 hesitates longer, flies backward, then fires multiple snake-wrap teleports', () => {
   const base = createBaseBlock(0, true);
   const block = createNextActiveBlock(base, false, -1, { asiaMode: true, asiaModifiers: [1] });
   // Place right at leading edge moving inward to trigger hesitation
   block.cx = -(base.width + block.width) * 0.5;
   block.direction = 1;
-  const motion = createAsiaMotionState([1], () => 0.1);
+  const motion = createAsiaMotionState([1], () => 0.3);
+  assert.ok(motion.hesitateDuration >= 0.42, 'hesitation pause should be noticeably longer');
+  assert.ok(motion.wrapsRemaining >= 2, 'regular wrap count should be higher');
   motion.hesitateEnabled = true;
-  motion.hesitateDuration = 0.25;
+  motion.hesitatesRemaining = 2;
+  motion.hesitateDuration = 0.45;
+  motion.retreatDuration = 0.3;
 
+  // Trigger hesitation
   const hes = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.016, () => 0.5);
   assert.equal(hes.hesitating, true);
   assert.equal(hes.wrapped, false);
+  assert.equal(hes.retreating, false);
 
-  // Advance past hesitation and trigger snake-wrap with axis flip
-  stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.3, () => 0.5);
-  motion.wrapEnabled = true;
-  motion.wrapsRemaining = 1;
-  motion.wrapCooldown = 0;
-  motion.wrapAxisFlipChance = 1;
-  block.cx = block.swingRadius * 0.9;
-  block.direction = 1;
+  // Finish hesitation -> transitions directly into reverse retreat + queued wrap burst
+  stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.5, () => 0.5);
+  assert.ok(motion.retreatTimer > 0);
+  assert.ok(motion.postHesitateWraps >= 2);
 
-  const wrap = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.016, () => 0.1);
-  assert.equal(wrap.wrapped, true);
-  assert.equal(wrap.axisFlipped, true);
-  assert.equal(block.axis, 'z');
+  // Retreat moves backward (negative X when direction is +1)
+  const beforeRetreatX = block.cx;
+  const ret = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.05, () => 0.5);
+  assert.equal(ret.retreating, true);
+  assert.ok(block.cx < beforeRetreatX, 'block should fly backward after pausing');
+
+  // Complete retreat and verify multiple rapid teleports fire
+  stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.35, () => 0.5);
+  let wrapsSeen = 0;
+  for (let i = 0; i < 40; i++) {
+    const step = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.05, () => 0.1);
+    if (step.wrapped) wrapsSeen += 1;
+  }
+  assert.ok(wrapsSeen >= 2, `expected at least 2 post-hesitate teleports, got ${wrapsSeen}`);
 });
 
 test('Modifier 2 moving tower stays strictly on active axis within [-swingRadius, +swingRadius]', () => {
@@ -692,4 +712,156 @@ test('Modifier 11 and 12 never enter random Asia modifier draw pool', () => {
     assert.ok(!drawn.includes(11), 'Mod 11 must never be randomly mixed');
     assert.ok(!drawn.includes(12), 'Mod 12 must never be randomly mixed');
   }
+});
+
+test('29-point troll score ladder advances, penalizes, formats, and triggers math quiz at 29,99999', () => {
+  const expected = [29, 29.01, 29.02, 29.05, 29.67, 29.76, 29.92, 29.99, 29.999, 29.9999, 29.99999, 30];
+  assert.deepEqual([...TROLL_29_SCORE_LADDER], expected);
+
+  let s = 28;
+  const sequence: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    s = advanceAsiaScore(s, true, 50);
+    sequence.push(s);
+  }
+  assert.deepEqual(sequence, expected);
+  assert.equal(formatScoreDisplay(29.01), '29,01');
+  assert.equal(formatScoreDisplay(29.99999), '29,99999');
+  assert.equal(formatScoreDisplay(30), '30');
+
+  assert.equal(isMathQuizTriggerScore(29.99999, true, 50), true);
+  assert.equal(isMathQuizTriggerScore(29.9999, true, 50), false);
+  assert.equal(isMathQuizTriggerScore(29.99999, false, 50), false);
+
+  assert.equal(penalizeAsiaScore(29.99999, true, 50), 29.9999);
+  assert.equal(penalizeAsiaScore(29.76, true, 50), 29.67);
+  assert.equal(penalizeAsiaScore(29.01, true, 50), 29);
+  assert.equal(penalizeAsiaScore(29, true, 50), 28);
+});
+
+test('Asia shrink scales up with height and normal speed ramps over wait time except Mod 1 and 5', () => {
+  const lowShrink = computeAsiaShrinkAmount(0);
+  const midShrink = computeAsiaShrinkAmount(15);
+  const highShrink = computeAsiaShrinkAmount(60);
+  assert.equal(lowShrink, GAME_CONFIG.asiaDefaultShrink);
+  assert.ok(midShrink > lowShrink);
+  assert.ok(highShrink >= midShrink);
+  assert.ok(highShrink <= GAME_CONFIG.asiaMaxShrink);
+
+  // Within grace period at ground level = 1x
+  assert.equal(computeAsiaNormalSpeedMultiplier(0.5, 0, [2]), 1);
+  // Waiting longer ramps up speed for normal-speed modifiers
+  const waited = computeAsiaNormalSpeedMultiplier(4.0, 0, [2, 8]);
+  assert.ok(waited > 1.5);
+  assert.ok(waited <= GAME_CONFIG.asiaNormalWaitMaxMult * GAME_CONFIG.asiaNormalHeightMaxMult);
+  // Higher tower also increases normal speed multiplier
+  const higher = computeAsiaNormalSpeedMultiplier(0.5, 30, [9]);
+  assert.ok(higher > 1);
+  // Mod 1 and Mod 5 skip the extra wait-time ramp
+  assert.equal(computeAsiaNormalSpeedMultiplier(10, 30, [1]), 1);
+  assert.equal(computeAsiaNormalSpeedMultiplier(10, 30, [5]), 1);
+  assert.equal(computeAsiaNormalSpeedMultiplier(10, 30, [5, 6]), 1);
+});
+
+test('Asia Mode scales simultaneous modifiers to 3 at 5 perfects or score >= 50, and 4 at 8 perfects', () => {
+  assert.equal(computeAsiaMaxModifiersForCombo(0, 0), 2);
+  assert.equal(computeAsiaMaxModifiersForCombo(4, 49), 2);
+  assert.equal(computeAsiaMaxModifiersForCombo(0, 50), 3);
+  assert.equal(computeAsiaMaxModifiersForCombo(2, 75), 3);
+  assert.equal(computeAsiaMaxModifiersForCombo(5, 10), 3);
+  assert.equal(computeAsiaMaxModifiersForCombo(7, 10), 3);
+  assert.equal(computeAsiaMaxModifiersForCombo(8, 10), 4);
+  assert.equal(computeAsiaMaxModifiersForCombo(8, 60), 4);
+
+  const rng = mulberry32(99);
+  const director = createAsiaDirector();
+  for (let i = 0; i < 40; i++) {
+    const mods3 = drawNextAsiaModifiers(director, { blockIndex: 10 + i, combo: 5, score: 15, rng });
+    assert.equal(mods3.length, 3, `expected 3 mods at combo=5, got [${mods3.join(',')}]`);
+    assert.equal(new Set(mods3).size, 3);
+  }
+  const director50 = createAsiaDirector();
+  for (let i = 0; i < 40; i++) {
+    const mods50 = drawNextAsiaModifiers(director50, { blockIndex: 55 + i, combo: 0, score: 50, rng });
+    assert.equal(mods50.length, 3, `expected 3 mods at score=50, got [${mods50.join(',')}]`);
+    assert.equal(new Set(mods50).size, 3);
+  }
+  const director4 = createAsiaDirector();
+  for (let i = 0; i < 40; i++) {
+    const mods4 = drawNextAsiaModifiers(director4, { blockIndex: 10 + i, combo: 8, score: 60, rng });
+    assert.equal(mods4.length, 4, `expected 4 mods at combo=8, got [${mods4.join(',')}]`);
+    assert.equal(new Set(mods4).size, 4);
+  }
+
+  // Modifier 4 is allowed to spawn at score 0 again (unfair base-shatter loss)
+  const directorZero = createAsiaDirector();
+  let sawMod4AtZero = false;
+  for (let i = 0; i < 100; i++) {
+    const modsZero = drawNextAsiaModifiers(directorZero, { blockIndex: 10 + i, score: 0, rng });
+    if (modsZero.includes(4)) sawMod4AtZero = true;
+  }
+  assert.equal(sawMod4AtZero, true, 'Modifier 4 should be able to spawn at score 0');
+  assert.equal(penalizeAsiaScore(0, true, 50), -1);
+
+  // Modifier 6 alone (or with non-5 modifiers) now produces a slippery block
+  const base = createBaseBlock(10, true);
+  const slipWithSpin = createNextActiveBlock(base, false, -1, {
+    asiaMode: true,
+    asiaModifiers: [6, 10],
+  });
+  assert.equal(slipWithSpin.isSlippery, true);
+});
+
+test('Modifier 1 afterPass mode glides past pillar once and turns back before triggering hesitation', () => {
+  const base = createBaseBlock(0, true);
+  const block = createNextActiveBlock(base, false, -1, { asiaMode: true, asiaModifiers: [1] });
+  block.cx = -(base.width + block.width) * 0.5;
+  block.direction = 1;
+
+  const motion = createAsiaMotionState([1], () => 0.9); // >= 0.5 selects afterPass
+  assert.equal(motion.triggerMode, 'afterPass');
+  assert.equal(motion.hasPassedOnce, false);
+  motion.hesitateEnabled = true;
+  motion.hesitatesRemaining = 1;
+  motion.hesitateDuration = 0.45;
+
+  // Step through the leading edge on pass 1: must NOT hesitate or wrap yet
+  let sawHesitateBeforeReturn = false;
+  let passedOnce = false;
+  for (let i = 0; i < 120; i++) {
+    const res = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.025, () => 0.1);
+    if (!passedOnce && res.hesitating) {
+      sawHesitateBeforeReturn = true;
+    }
+    if (motion.hasPassedOnce) {
+      passedOnce = true;
+      break;
+    }
+  }
+  assert.equal(sawHesitateBeforeReturn, false, 'must glide cleanly past pillar on first pass');
+  assert.equal(passedOnce, true, 'must unlock tricks after crossing and turning back');
+
+  // Now on the return pass, hesitation triggers normally
+  let hesitatedOnReturn = false;
+  for (let i = 0; i < 100; i++) {
+    const res = stepAsiaBlockMotion(block, 0, 0, base.width, base.depth, motion, 0.025, () => 0.5);
+    if (res.hesitating) {
+      hesitatedOnReturn = true;
+      break;
+    }
+  }
+  assert.equal(hesitatedOnReturn, true, 'expected hesitation to fire on the return pass');
+});
+
+test('computeTestBoostScore stops cleanly at Asia test milestones', () => {
+  assert.equal(computeTestBoostScore(0, true, 50).nextScore, 10);
+  assert.equal(computeTestBoostScore(10, true, 50).nextScore, 20);
+  assert.equal(computeTestBoostScore(20, true, 50).nextScore, 29);
+  assert.equal(computeTestBoostScore(29, true, 50).nextScore, 29.99999);
+  assert.equal(computeTestBoostScore(29.99999, true, 50).nextScore, 30);
+  assert.equal(computeTestBoostScore(30, true, 50).nextScore, 40);
+  assert.equal(computeTestBoostScore(40, true, 50).nextScore, 49);
+  assert.equal(computeTestBoostScore(49, true, 50).nextScore, 50);
+  assert.equal(computeTestBoostScore(50, true, 100).nextScore, 60);
+  assert.equal(computeTestBoostScore(95, true, 100).nextScore, 100);
 });

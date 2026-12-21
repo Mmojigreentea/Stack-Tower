@@ -557,6 +557,45 @@
   animation: smirk-grow-huge 3200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes troll-pop-vanish {
+  0% {
+    transform: translate3d(0, 48px, 0) scale(0.2) rotate(-14deg);
+    opacity: 0;
+  }
+  14% {
+    transform: translate3d(0, -10px, 0) scale(1.14) rotate(8deg);
+    opacity: 1;
+  }
+  26% {
+    transform: translate3d(0, 0, 0) scale(0.98) rotate(-6deg);
+    opacity: 1;
+  }
+  40% {
+    transform: translate3d(-4px, -2px, 0) scale(1.04) rotate(6deg);
+    opacity: 1;
+  }
+  54% {
+    transform: translate3d(4px, 0, 0) scale(1.02) rotate(-5deg);
+    opacity: 1;
+  }
+  68% {
+    transform: translate3d(-3px, 2px, 0) scale(1.05) rotate(4deg);
+    opacity: 1;
+  }
+  80% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -34px, 0) scale(0.14) rotate(12deg);
+    opacity: 0;
+  }
+}
+
+.animate-troll-pop {
+  animation: troll-pop-vanish 1800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-digit-enter,
   .animate-digit-leave,
@@ -573,7 +612,8 @@
   .flame-ember,
   .animate-mom-shock,
   .animate-smirk-grow,
-  .animate-smirk-pop {
+  .animate-smirk-pop,
+  .animate-troll-pop {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;
   }

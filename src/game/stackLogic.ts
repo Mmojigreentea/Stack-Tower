@@ -14,8 +14,23 @@ import type {
   StreakState,
 } from './types';
 
-// Randomly mixed obstacle pool (1..10). Mod 11 triggers standalone at 30; Mod 12 activates at 49..100.
+// Randomly mixed obstacle pool (1..10). Mod 11 triggers at 29,99999->30; Mod 12 handles 29/49 ladders.
 export const ASIA_MODIFIER_IDS: readonly AsiaModifierId[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+export const TROLL_29_SCORE_LADDER: readonly number[] = [
+  29,
+  29.01,
+  29.02,
+  29.05,
+  29.67,
+  29.76,
+  29.92,
+  29.99,
+  29.999,
+  29.9999,
+  29.99999,
+  30,
+];
 
 export const TROLL_SCORE_LADDER: readonly number[] = [
   49,
@@ -41,17 +56,28 @@ export const GAME_CONFIG = {
   perfectThreshold: 0.38,
   minSliver: 0.14,
   streakForRestore: 3,
-  asiaDefaultShrink: 0.32,
+  asiaDefaultShrink: 0.36,
+  asiaMaxShrink: 0.72,
+  asiaShrinkPerLevel: 0.014,
   asiaMinBlockSize: 1.6,
   asiaHyperSpeedMultiplier: 2.75,
   asiaMaxActiveModifiers: 2,
+  asiaPerfectStreakFor3Mods: 5,
+  asiaPerfectStreakFor4Mods: 8,
   asiaMaxConsecutiveModifier: 3,
   asiaHyperSpeedWeight: 0.42,
   asiaStartBlockIndex: 6,
   asiaSlipPairChance: 0.48,
   asiaSpinSpeed: 10.5,
   asiaStrobeInterval: 0.06,
+  asiaNormalWaitGraceSec: 1.0,
+  asiaNormalWaitRampPerSec: 0.34,
+  asiaNormalWaitMaxMult: 2.35,
+  asiaNormalHeightRampPerLevel: 0.008,
+  asiaNormalHeightMaxMult: 1.45,
   asiaMathTriggerScore: 30,
+  asiaTroll29TriggerScore: 29,
+  asiaTroll29FinalScore: 29.99999,
   asiaTrollTriggerScore: 49,
   asiaFakeGoalScore: 50,
   asiaTrueGoalScore: 100,
@@ -63,6 +89,15 @@ export const GAME_CONFIG = {
   previewTierCount: 4,
 } as const;
 
+export function findTroll29LadderIndex(score: number): number {
+  for (let i = 0; i < TROLL_29_SCORE_LADDER.length; i++) {
+    if (Math.abs(score - TROLL_29_SCORE_LADDER[i]) < 1e-6) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export function findTrollLadderIndex(score: number): number {
   for (let i = 0; i < TROLL_SCORE_LADDER.length; i++) {
     if (Math.abs(score - TROLL_SCORE_LADDER[i]) < 1e-6) {
@@ -73,9 +108,13 @@ export function findTrollLadderIndex(score: number): number {
 }
 
 /**
- * Formats score using Vietnamese decimal comma for troll decimals (e.g. 49,8009).
+ * Formats score using Vietnamese decimal comma for troll decimals (e.g. 29,99999 or 49,8009).
  */
 export function formatScoreDisplay(score: number): string {
+  const idx29 = findTroll29LadderIndex(score);
+  if (idx29 >= 0) {
+    return String(TROLL_29_SCORE_LADDER[idx29]).replace('.', ',');
+  }
   const idx = findTrollLadderIndex(score);
   if (idx >= 0) {
     return String(TROLL_SCORE_LADDER[idx]).replace('.', ',');
@@ -83,16 +122,28 @@ export function formatScoreDisplay(score: number): string {
   if (Number.isInteger(score)) {
     return String(score);
   }
-  return String(Number(score.toFixed(4))).replace('.', ',');
+  return String(Number(score.toFixed(5))).replace('.', ',');
+}
+
+/**
+ * Returns true on the exact final stack before reaching 30 (29,99999 -> 30) in Asia Mode.
+ */
+export function isMathQuizTriggerScore(score: number, asiaMode: boolean, goal: 50 | 100): boolean {
+  return asiaMode && goal === 50 && Math.abs(score - GAME_CONFIG.asiaTroll29FinalScore) < 1e-6;
 }
 
 /**
  * Advances score after a valid block placement.
- * In Asia Mode while targeting 50, entering 49 walks the exact troll decimal ladder before hitting 50.
+ * In Asia Mode while targeting 50, entering 29 walks TROLL_29_SCORE_LADDER -> 30,
+ * and entering 49 walks TROLL_SCORE_LADDER -> 50.
  */
 export function advanceAsiaScore(score: number, asiaMode: boolean, goal: 50 | 100): number {
   if (!asiaMode || goal !== 50) {
     return score + 1;
+  }
+  const idx29 = findTroll29LadderIndex(score);
+  if (idx29 >= 0 && idx29 < TROLL_29_SCORE_LADDER.length - 1) {
+    return TROLL_29_SCORE_LADDER[idx29 + 1];
   }
   const idx = findTrollLadderIndex(score);
   if (idx >= 0 && idx < TROLL_SCORE_LADDER.length - 1) {
@@ -103,17 +154,100 @@ export function advanceAsiaScore(score: number, asiaMode: boolean, goal: 50 | 10
 
 /**
  * Decreases score after a cursed block (Modifier 4) hit.
- * Strictly inside the (49, 50) troll decimal ladder, steps back to the previous decimal entry
- * (e.g. 49,9 -> 49,8009). At 49 or below, subtracts 1 as usual (49 -> 48 -> 47...).
+ * Inside (29, 30) or (49, 50) steps back one decimal entry (e.g. 29,92 -> 29,76, 49,9 -> 49,8009).
+ * At 29/49 or below, subtracts 1 as usual (29 -> 28, 49 -> 48).
  */
 export function penalizeAsiaScore(score: number, asiaMode: boolean, goal: 50 | 100): number {
   if (asiaMode && goal === 50) {
+    const idx29 = findTroll29LadderIndex(score);
+    if (idx29 > 0 && idx29 < TROLL_29_SCORE_LADDER.length - 1) {
+      return TROLL_29_SCORE_LADDER[idx29 - 1];
+    }
     const idx = findTrollLadderIndex(score);
     if (idx > 0 && idx < TROLL_SCORE_LADDER.length - 1) {
       return TROLL_SCORE_LADDER[idx - 1];
     }
   }
   return score - 1;
+}
+
+/**
+ * Progressive Asia Mode stack shrink per layer as the tower climbs higher,
+ * forcing players to hit more 3-perfect streaks to restore full width.
+ */
+export function computeAsiaShrinkAmount(targetIndex: number): number {
+  const levelsAboveWarmup = Math.max(0, targetIndex - GAME_CONFIG.asiaStartBlockIndex + 1);
+  return Math.min(
+    GAME_CONFIG.asiaMaxShrink,
+    GAME_CONFIG.asiaDefaultShrink + levelsAboveWarmup * GAME_CONFIG.asiaShrinkPerLevel,
+  );
+}
+
+/**
+ * Gradual speed multiplier for Asia Mode turns that do NOT have speed/teleport modifiers (1 or 5).
+ * Accelerates slightly with tower height AND decisively the longer a player waits to drop,
+ * preventing timing stalls on normal-speed modifiers.
+ */
+export function computeAsiaNormalSpeedMultiplier(
+  elapsedSeconds: number,
+  blockIndex: number,
+  modifiers: readonly AsiaModifierId[],
+): number {
+  if (modifiers.includes(1) || modifiers.includes(5)) {
+    return 1;
+  }
+  const heightMult = Math.min(
+    GAME_CONFIG.asiaNormalHeightMaxMult,
+    1 + Math.max(0, blockIndex - GAME_CONFIG.asiaStartBlockIndex) * GAME_CONFIG.asiaNormalHeightRampPerLevel,
+  );
+  const waitOver = Math.max(0, elapsedSeconds - GAME_CONFIG.asiaNormalWaitGraceSec);
+  const waitMult = Math.min(
+    GAME_CONFIG.asiaNormalWaitMaxMult,
+    1 + waitOver * GAME_CONFIG.asiaNormalWaitRampPerSec,
+  );
+  return heightMult * waitMult;
+}
+
+/**
+ * Computes the next score when clicking the +10 testing button.
+ * Cleanly lands on milestones: 29 (troll ladder), 29,99999 (math quiz next),
+ * 49 (troll 49 ladder), 50 (fake victory), and 100 (true victory).
+ */
+export function computeTestBoostScore(
+  score: number,
+  asiaMode: boolean,
+  goal: 50 | 100,
+): { nextScore: number; delta: number } {
+  if (!asiaMode) {
+    return { nextScore: score + 10, delta: 10 };
+  }
+  if (goal === 50) {
+    if (score < GAME_CONFIG.asiaTroll29TriggerScore && score + 10 >= GAME_CONFIG.asiaTroll29TriggerScore) {
+      return {
+        nextScore: GAME_CONFIG.asiaTroll29TriggerScore,
+        delta: Math.max(1, GAME_CONFIG.asiaTroll29TriggerScore - score),
+      };
+    }
+    if (score >= GAME_CONFIG.asiaTroll29TriggerScore && score < GAME_CONFIG.asiaTroll29FinalScore) {
+      return { nextScore: GAME_CONFIG.asiaTroll29FinalScore, delta: 1 };
+    }
+    if (Math.abs(score - GAME_CONFIG.asiaTroll29FinalScore) < 1e-6) {
+      return { nextScore: 30, delta: 1 };
+    }
+    if (score < GAME_CONFIG.asiaTrollTriggerScore && score + 10 >= GAME_CONFIG.asiaTrollTriggerScore) {
+      return {
+        nextScore: GAME_CONFIG.asiaTrollTriggerScore,
+        delta: Math.max(1, GAME_CONFIG.asiaTrollTriggerScore - score),
+      };
+    }
+    if (score >= GAME_CONFIG.asiaTrollTriggerScore && score < GAME_CONFIG.asiaFakeGoalScore) {
+      return { nextScore: GAME_CONFIG.asiaFakeGoalScore, delta: 1 };
+    }
+    const nextScore = Math.min(GAME_CONFIG.asiaFakeGoalScore, score + 10);
+    return { nextScore, delta: Math.max(0, nextScore - score) };
+  }
+  const nextScore = Math.min(GAME_CONFIG.asiaTrueGoalScore, score + 10);
+  return { nextScore, delta: Math.max(0, nextScore - score) };
 }
 
 export function clamp(value: number, min: number, max: number): number {
@@ -177,6 +311,14 @@ export function stepOscillation(
   };
 }
 
+export function computeAsiaMaxModifiersForCombo(combo: number, score = 0): number {
+  if (combo >= GAME_CONFIG.asiaPerfectStreakFor4Mods) return 4;
+  if (score >= GAME_CONFIG.asiaFakeGoalScore || combo >= GAME_CONFIG.asiaPerfectStreakFor3Mods) {
+    return 3;
+  }
+  return GAME_CONFIG.asiaMaxActiveModifiers;
+}
+
 export function createAsiaDirector(): AsiaDirectorState {
   return {
     consecutiveCounts: {
@@ -198,20 +340,31 @@ export function createAsiaDirector(): AsiaDirectorState {
 }
 
 /**
- * Picks 1 or 2 distinct Asia Mode obstacle modifiers for the upcoming block.
+ * Picks distinct Asia Mode obstacle modifiers for the upcoming block:
  * - Blocks 0..5 play without obstacle modifiers (warm-up period).
+ * - Normally picks 1–2 distinct modifiers.
+ * - From score >= 50 OR consecutive perfect streak >= 5, always combines 3 modifiers.
+ * - Consecutive perfect streak >= 8 combines 4 modifiers simultaneously.
  * - Guarantees no single modifier appears more than 3 consecutive turns.
  * - Modifier 5 (Hyper Speed) spawns at a reduced weight.
- * - Modifier 6 (Slippery surface) ONLY spawns paired together with Modifier 5.
+ * - Modifier 6 (Slippery surface) can pair with ANY other modifier (never spawns solo if avoidable).
  * - Avoids dealing penalty/disruptive blocks (4, 6, 7) on a 3-streak full restore block.
  */
 export function drawNextAsiaModifiers(
   director: AsiaDirectorState,
-  options?: { isFullRestore?: boolean; blockIndex?: number; rng?: () => number },
+  options?: {
+    isFullRestore?: boolean;
+    blockIndex?: number;
+    combo?: number;
+    score?: number;
+    rng?: () => number;
+  },
 ): AsiaModifierId[] {
   const rng = options?.rng ?? Math.random;
   const isFullRestore = Boolean(options?.isFullRestore);
   const blockIndex = options?.blockIndex;
+  const combo = options?.combo ?? 0;
+  const score = options?.score ?? 1;
 
   // Warm-up: blocks 0 through 5 have no random obstacle modifiers
   if (blockIndex !== undefined && blockIndex < GAME_CONFIG.asiaStartBlockIndex) {
@@ -222,17 +375,21 @@ export function drawNextAsiaModifiers(
     return [];
   }
 
-  // Standalone selectable pool excludes 6 because 6 only pairs with 5
+  const targetMax = computeAsiaMaxModifiersForCombo(combo, score);
+  const forceCount = targetMax > GAME_CONFIG.asiaMaxActiveModifiers;
+
   const eligible = ASIA_MODIFIER_IDS.filter((id) => {
-    if (id === 6) return false;
     if (director.consecutiveCounts[id] >= GAME_CONFIG.asiaMaxConsecutiveModifier) return false;
     if (id === 4 && (isFullRestore || director.turnIndex === 0)) return false;
+    if (id === 6 && isFullRestore) return false;
     if (id === 7 && isFullRestore) return false;
     return true;
   });
 
-  const weightFor = (id: AsiaModifierId): number =>
-    id === 5 ? GAME_CONFIG.asiaHyperSpeedWeight : 1.0;
+  const weightFor = (id: AsiaModifierId): number => {
+    if (id === 5) return GAME_CONFIG.asiaHyperSpeedWeight;
+    return 1.0;
+  };
 
   const pickWeighted = (pool: AsiaModifierId[]): AsiaModifierId => {
     let totalWeight = 0;
@@ -257,19 +414,16 @@ export function drawNextAsiaModifiers(
     const first = pickWeighted(pool);
     picked.push(first);
 
-    // If Mod 5 was drawn, allow pairing with Mod 6 (slippery surface) by chance
-    const canPairMod6 =
-      first === 5 &&
-      !isFullRestore &&
-      director.consecutiveCounts[6] < GAME_CONFIG.asiaMaxConsecutiveModifier;
-
-    if (canPairMod6 && rng() < GAME_CONFIG.asiaSlipPairChance) {
-      picked.push(6);
-    } else if (pool.length > 0 && rng() < 0.45) {
-      const second = pickWeighted(pool);
-      picked.push(second);
-      // Also allow Mod 6 to replace nothing if Mod 5 came second & user rolled solo?
-      // Max 2 modifiers strictly enforced: [first, second] is already 2.
+    if (forceCount) {
+      // At score >= 50 or combo >= 5 (3 mods) and combo >= 8 (4 mods), fill to exact target count
+      while (picked.length < targetMax && pool.length > 0) {
+        picked.push(pickWeighted(pool));
+      }
+    } else if (first === 6 && pool.length > 0) {
+      // Modifier 6 always combines with at least one other modifier
+      picked.push(pickWeighted(pool));
+    } else if (picked.length < targetMax && pool.length > 0 && rng() < 0.45) {
+      picked.push(pickWeighted(pool));
     }
   }
 
@@ -292,34 +446,89 @@ export function createAsiaMotionState(
   const active = modifiers.includes(1);
   if (!active) {
     return {
+      triggerMode: 'immediate',
+      hasPassedOnce: true,
+      crossedCenter: false,
       hesitateEnabled: false,
       hesitateTriggered: false,
+      hesitatesRemaining: 0,
       hesitateTimer: 0,
       hesitateDuration: 0,
+      retreatTimer: 0,
+      retreatDuration: 0,
+      postHesitateWraps: 0,
       wrapEnabled: false,
       wrapsRemaining: 0,
       wrapCooldown: 0,
       wrapAxisFlipChance: 0,
     };
   }
+  const triggerMode: 'immediate' | 'afterPass' = rng() < 0.5 ? 'immediate' : 'afterPass';
   const modeRoll = rng();
-  const hesitateEnabled = modeRoll < 0.72;
-  const wrapEnabled = modeRoll > 0.28;
+  const hesitateEnabled = modeRoll < 0.86;
+  const wrapEnabled = modeRoll > 0.14;
   return {
+    triggerMode,
+    hasPassedOnce: triggerMode === 'immediate',
+    crossedCenter: false,
     hesitateEnabled,
     hesitateTriggered: false,
+    hesitatesRemaining: hesitateEnabled ? 1 + (rng() < 0.65 ? 1 : 0) : 0,
     hesitateTimer: 0,
-    hesitateDuration: 0.2 + rng() * 0.14,
+    hesitateDuration: 0.42 + rng() * 0.24,
+    retreatTimer: 0,
+    retreatDuration: 0.26 + rng() * 0.14,
+    postHesitateWraps: 0,
     wrapEnabled,
-    wrapsRemaining: wrapEnabled ? 1 + (rng() < 0.45 ? 1 : 0) : 0,
-    wrapCooldown: 0.45 + rng() * 0.5,
-    wrapAxisFlipChance: 0.55,
+    wrapsRemaining: wrapEnabled ? 2 + (rng() < 0.65 ? 1 : 0) : 0,
+    wrapCooldown: 0.2 + rng() * 0.22,
+    wrapAxisFlipChance: 0.58,
   };
 }
 
+function executeSnakeWrap(
+  block: ActiveBlockSpec,
+  targetWorldCx: number,
+  targetWorldCz: number,
+  targetWidth: number,
+  targetDepth: number,
+  motion: AsiaMotionState,
+  rng: () => number,
+): { wrapped: boolean; axisFlipped: boolean } {
+  const flipAxis = rng() < motion.wrapAxisFlipChance;
+  if (flipAxis) {
+    const nextAxis: Axis = block.axis === 'x' ? 'z' : 'x';
+    const nextSpan = nextAxis === 'x' ? targetWidth : targetDepth;
+    const nextCenter = nextAxis === 'x' ? targetWorldCx : targetWorldCz;
+    const nextSide: 1 | -1 = rng() < 0.5 ? -1 : 1;
+    block.axis = nextAxis;
+    block.swingCenter = nextCenter;
+    block.swingRadius = computeSwingRadius(nextSpan);
+    block.direction = nextSide === -1 ? 1 : -1;
+    if (nextAxis === 'x') {
+      block.cx = nextCenter + nextSide * block.swingRadius;
+      block.cz = targetWorldCz;
+    } else {
+      block.cz = nextCenter + nextSide * block.swingRadius;
+      block.cx = targetWorldCx;
+    }
+    return { wrapped: true, axisFlipped: true };
+  }
+
+  // Wrap straight to the opposite edge on the same axis
+  const oppositeSide: 1 | -1 = block.direction === 1 ? -1 : 1;
+  const wrappedPos = block.swingCenter + oppositeSide * block.swingRadius;
+  if (block.axis === 'x') block.cx = wrappedPos;
+  else block.cz = wrappedPos;
+  return { wrapped: true, axisFlipped: false };
+}
+
 /**
- * Steps active block motion with optional Asia Mode Modifier 1 (edge hesitation & Snake wrap
- * with random perpendicular axis flips). Returns `wrapped: true` when a teleport occurs.
+ * Steps active block motion with Asia Mode Modifier 1:
+ * - Longer edge hesitation pause near the leading edge of the target block.
+ * - Immediately after hesitation ends, flies backward (retreat) away from the target,
+ *   then fires 2–3 rapid teleports (snake-wraps) before gliding in.
+ * - Higher in-turn frequency for both hesitation and snake-wrap teleports.
  */
 export function stepAsiaBlockMotion(
   block: ActiveBlockSpec,
@@ -330,72 +539,118 @@ export function stepAsiaBlockMotion(
   motion: AsiaMotionState,
   dt: number,
   rng: () => number = Math.random,
-): { wrapped: boolean; axisFlipped: boolean; hesitating: boolean } {
-  if (dt <= 0) return { wrapped: false, axisFlipped: false, hesitating: false };
+): { wrapped: boolean; axisFlipped: boolean; hesitating: boolean; retreating: boolean } {
+  if (dt <= 0) return { wrapped: false, axisFlipped: false, hesitating: false, retreating: false };
 
-  // Handle brief hesitation pause near the leading edge of the target block
+  // 0. 'afterPass' pattern: glide cleanly past the pillar once and turn back before activating tricks
+  if (motion.triggerMode === 'afterPass' && !motion.hasPassedOnce) {
+    const prevPos = block.axis === 'x' ? block.cx : block.cz;
+    const prevDir = block.direction;
+    const targetCenter = block.axis === 'x' ? targetWorldCx : targetWorldCz;
+    const next = stepOscillation(prevPos, prevDir, block.swingCenter, block.swingRadius, block.speed, dt);
+    block.direction = next.dir;
+    if (block.axis === 'x') block.cx = next.pos;
+    else block.cz = next.pos;
+    if ((prevPos - targetCenter) * (next.pos - targetCenter) <= 0) {
+      motion.crossedCenter = true;
+    }
+    if (motion.crossedCenter && next.dir !== prevDir) {
+      motion.hasPassedOnce = true;
+    }
+    return { wrapped: false, axisFlipped: false, hesitating: false, retreating: false };
+  }
+
+  // 1. Longer hesitation pause near the leading edge; transitions into reverse retreat + wrap burst
   if (motion.hesitateTimer > 0) {
     motion.hesitateTimer = Math.max(0, motion.hesitateTimer - dt);
-    return { wrapped: false, axisFlipped: false, hesitating: true };
+    if (motion.hesitateTimer <= 0) {
+      motion.retreatTimer = motion.retreatDuration;
+      motion.postHesitateWraps = 2 + (rng() < 0.55 ? 1 : 0);
+      motion.wrapCooldown = 0.08;
+    }
+    return { wrapped: false, axisFlipped: false, hesitating: true, retreating: false };
   }
 
   const curPos = block.axis === 'x' ? block.cx : block.cz;
-  const targetCenter = block.axis === 'x' ? targetWorldCx : targetWorldCz;
-  const targetSpan = block.axis === 'x' ? targetWidth : targetDepth;
-  const activeSpan = block.axis === 'x' ? block.width : block.depth;
 
-  if (motion.hesitateEnabled && !motion.hesitateTriggered) {
-    const leadingEdgeDist = (targetSpan + activeSpan) * 0.5;
-    const distFromTarget = Math.abs(curPos - targetCenter);
-    const movingToward = (targetCenter - curPos) * block.direction > 0;
-    if (movingToward && distFromTarget <= leadingEdgeDist + 0.9 && distFromTarget >= leadingEdgeDist - 1.1) {
-      motion.hesitateTriggered = true;
-      motion.hesitateTimer = motion.hesitateDuration;
-      return { wrapped: false, axisFlipped: false, hesitating: true };
-    }
+  // 2. Fly backward immediately after hesitation ends
+  if (motion.retreatTimer > 0) {
+    motion.retreatTimer = Math.max(0, motion.retreatTimer - dt);
+    const backStep = block.speed * 1.38 * dt * -block.direction;
+    const minPos = block.swingCenter - block.swingRadius;
+    const maxPos = block.swingCenter + block.swingRadius;
+    const retreated = clamp(curPos + backStep, minPos, maxPos);
+    if (block.axis === 'x') block.cx = retreated;
+    else block.cz = retreated;
+    return { wrapped: false, axisFlipped: false, hesitating: false, retreating: true };
   }
 
   if (motion.wrapCooldown > 0) {
     motion.wrapCooldown = Math.max(0, motion.wrapCooldown - dt);
   }
 
-  // Snake-wrap surprise: occasionally warp cleanly to the opposite edge (and optionally flip axis)
+  // 3. Fire rapid multi-teleport burst right after retreating before gliding back in
+  if (motion.postHesitateWraps > 0) {
+    if (motion.wrapCooldown <= 0) {
+      motion.postHesitateWraps -= 1;
+      motion.wrapCooldown = 0.22;
+      const wrapped = executeSnakeWrap(
+        block,
+        targetWorldCx,
+        targetWorldCz,
+        targetWidth,
+        targetDepth,
+        motion,
+        rng,
+      );
+      return { ...wrapped, hesitating: false, retreating: false };
+    }
+    const next = stepOscillation(curPos, block.direction, block.swingCenter, block.swingRadius, block.speed, dt);
+    block.direction = next.dir;
+    if (block.axis === 'x') block.cx = next.pos;
+    else block.cz = next.pos;
+    return { wrapped: false, axisFlipped: false, hesitating: false, retreating: false };
+  }
+
+  const targetCenter = block.axis === 'x' ? targetWorldCx : targetWorldCz;
+  const targetSpan = block.axis === 'x' ? targetWidth : targetDepth;
+  const activeSpan = block.axis === 'x' ? block.width : block.depth;
+
+  // 4. Trigger edge hesitation (can fire multiple times per turn via hesitatesRemaining)
+  if (motion.hesitateEnabled && !motion.hesitateTriggered && motion.hesitatesRemaining > 0) {
+    const leadingEdgeDist = (targetSpan + activeSpan) * 0.5;
+    const distFromTarget = Math.abs(curPos - targetCenter);
+    const movingToward = (targetCenter - curPos) * block.direction > 0;
+    if (movingToward && distFromTarget <= leadingEdgeDist + 1.25 && distFromTarget >= leadingEdgeDist - 1.35) {
+      motion.hesitateTriggered = true;
+      motion.hesitatesRemaining -= 1;
+      motion.hesitateTimer = motion.hesitateDuration;
+      return { wrapped: false, axisFlipped: false, hesitating: true, retreating: false };
+    }
+  }
+
+  // 5. Higher-frequency regular snake-wrap teleports
   if (motion.wrapEnabled && motion.wrapsRemaining > 0 && motion.wrapCooldown <= 0) {
     const nearFarEdge =
-      Math.abs(curPos - block.swingCenter) >= block.swingRadius * 0.68 &&
+      Math.abs(curPos - block.swingCenter) >= block.swingRadius * 0.58 &&
       (curPos - block.swingCenter) * block.direction > 0;
-    const midRoll = Math.abs(curPos - block.swingCenter) <= block.swingRadius * 0.35 && rng() < dt * 0.9;
-    if ((nearFarEdge && rng() < 0.45) || midRoll) {
+    const midRoll = Math.abs(curPos - block.swingCenter) <= block.swingRadius * 0.48 && rng() < dt * 1.85;
+    if ((nearFarEdge && rng() < 0.72) || midRoll) {
       motion.wrapsRemaining -= 1;
-      motion.wrapCooldown = 0.85;
-      motion.hesitateTriggered = false;
-
-      const flipAxis = rng() < motion.wrapAxisFlipChance;
-      if (flipAxis) {
-        const nextAxis: Axis = block.axis === 'x' ? 'z' : 'x';
-        const nextSpan = nextAxis === 'x' ? targetWidth : targetDepth;
-        const nextCenter = nextAxis === 'x' ? targetWorldCx : targetWorldCz;
-        const nextSide: 1 | -1 = rng() < 0.5 ? -1 : 1;
-        block.axis = nextAxis;
-        block.swingCenter = nextCenter;
-        block.swingRadius = computeSwingRadius(nextSpan);
-        block.direction = nextSide === -1 ? 1 : -1;
-        if (nextAxis === 'x') {
-          block.cx = nextCenter + nextSide * block.swingRadius;
-          block.cz = targetWorldCz;
-        } else {
-          block.cz = nextCenter + nextSide * block.swingRadius;
-          block.cx = targetWorldCx;
-        }
-        return { wrapped: true, axisFlipped: true, hesitating: false };
+      motion.wrapCooldown = 0.36;
+      if (motion.hesitatesRemaining > 0) {
+        motion.hesitateTriggered = false;
       }
-
-      // Wrap straight to the opposite edge on the same axis
-      const oppositeSide: 1 | -1 = block.direction === 1 ? -1 : 1;
-      const wrappedPos = block.swingCenter + oppositeSide * block.swingRadius;
-      if (block.axis === 'x') block.cx = wrappedPos;
-      else block.cz = wrappedPos;
-      return { wrapped: true, axisFlipped: false, hesitating: false };
+      const wrapped = executeSnakeWrap(
+        block,
+        targetWorldCx,
+        targetWorldCz,
+        targetWidth,
+        targetDepth,
+        motion,
+        rng,
+      );
+      return { ...wrapped, hesitating: false, retreating: false };
     }
   }
 
@@ -403,7 +658,7 @@ export function stepAsiaBlockMotion(
   block.direction = next.dir;
   if (block.axis === 'x') block.cx = next.pos;
   else block.cz = next.pos;
-  return { wrapped: false, axisFlipped: false, hesitating: false };
+  return { wrapped: false, axisFlipped: false, hesitating: false, retreating: false };
 }
 
 /**
@@ -490,8 +745,9 @@ export function createNextActiveBlock(
     width = GAME_CONFIG.baseSize;
     depth = GAME_CONFIG.baseSize;
   } else if (asiaMode) {
-    width = Math.max(GAME_CONFIG.asiaMinBlockSize, target.width - GAME_CONFIG.asiaDefaultShrink);
-    depth = Math.max(GAME_CONFIG.asiaMinBlockSize, target.depth - GAME_CONFIG.asiaDefaultShrink);
+    const shrink = computeAsiaShrinkAmount(target.index);
+    width = Math.max(GAME_CONFIG.asiaMinBlockSize, target.width - shrink);
+    depth = Math.max(GAME_CONFIG.asiaMinBlockSize, target.depth - shrink);
   } else {
     width = target.width;
     depth = target.depth;
@@ -508,7 +764,7 @@ export function createNextActiveBlock(
   const isHyper = asiaMode && modifiers.includes(5);
   const speed = isHyper ? baseSpeed * GAME_CONFIG.asiaHyperSpeedMultiplier : baseSpeed;
   const isCursed = asiaMode && !isFullRestore && modifiers.includes(4);
-  const isSlippery = asiaMode && !isFullRestore && modifiers.includes(6) && modifiers.includes(5);
+  const isSlippery = asiaMode && !isFullRestore && modifiers.includes(6);
   const isVanishing = asiaMode && !isFullRestore && modifiers.includes(7);
 
   return {

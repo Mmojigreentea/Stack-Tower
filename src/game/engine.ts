@@ -27,6 +27,7 @@ import {
   computeResetDuration,
   computeResetSlabPose,
   computeTowerOffset,
+  computeAsiaNormalSpeedMultiplier,
   createAsiaDirector,
   createAsiaMotionState,
   createBaseBlock,
@@ -37,6 +38,7 @@ import {
   getCameraRollAngle,
   initOverhangBody,
   initSlippingBody,
+  isMathQuizTriggerScore,
   penalizeAsiaScore,
   pickCameraShiftSlot,
   resolvePlacement,
@@ -214,6 +216,7 @@ export class StackTowerEngine {
   private blocks: BlockSpec[] = [];
   private blockAnims: PlacedAnim[] = [];
   private activeBlock: ActiveBlockSpec | null = null;
+  private activeBlockElapsed = 0;
   private streak: StreakState = createInitialStreak();
   private score = 0;
   private endScore = 0;
@@ -809,6 +812,7 @@ export class StackTowerEngine {
     this.blockAnims = [];
     this.placedMesh.count = 0;
     this.activeBlock = null;
+    this.activeBlockElapsed = 0;
     this.activeMesh.visible = false;
     this.guideMesh.visible = false;
     this.clearOverhangs();
@@ -917,6 +921,7 @@ export class StackTowerEngine {
     this.celebration = null;
     this.victoryTimer = 0;
     this.camera.up.set(0, 1, 0);
+    this.activeBlockElapsed = 0;
     this.activeMesh.rotation.set(0, 0, 0);
 
     const base = createBaseBlock(0, this.asiaMode);
@@ -970,6 +975,7 @@ export class StackTowerEngine {
     if (!instant && this.blocks.length > 1) {
       // Gracefully slide every stacked slab down into the starting pedestal
       this.activeBlock = null;
+      this.activeBlockElapsed = 0;
       this.activeMesh.visible = false;
       this.guideMesh.visible = false;
       this.clearOverhangs();
@@ -1114,6 +1120,7 @@ export class StackTowerEngine {
     this.clearStrobeIfActive();
     this.activeModifiers = [12];
     this.activeBlock = null;
+    this.activeBlockElapsed = 0;
     this.activeMesh.visible = false;
     this.guideMesh.visible = false;
     this.towerOffsetX = 0;
@@ -1132,6 +1139,7 @@ export class StackTowerEngine {
     this.clearStrobeIfActive();
     this.activeModifiers = [12];
     this.activeBlock = null;
+    this.activeBlockElapsed = 0;
     this.activeMesh.visible = false;
     this.guideMesh.visible = false;
     this.towerOffsetX = 0;
@@ -1173,6 +1181,7 @@ export class StackTowerEngine {
     this.lastMathQuestionId = quiz.id;
     this.stacksSinceMath = 0;
     this.activeBlock = null;
+    this.activeBlockElapsed = 0;
     this.activeMesh.visible = false;
     this.guideMesh.visible = false;
 
@@ -1250,9 +1259,13 @@ export class StackTowerEngine {
     const target = this.blocks[this.blocks.length - 1];
     if (!target) return;
 
-    // Modifier 11 (standalone!): triggers once every 30 actual stacks placed (even if score dropped via Mod 4!)
+    this.activeBlockElapsed = 0;
+
+    // Modifier 11 (standalone!): triggers on the final stack 29,99999 -> 30 (and every 30 stacks past 50)
     const triggerMath =
-      this.asiaMode && this.stacksSinceMath >= GAME_CONFIG.asiaMathTriggerScore;
+      this.asiaMode &&
+      (isMathQuizTriggerScore(this.score, this.asiaMode, this.asiaGoal) ||
+        (this.asiaGoal === 100 && this.stacksSinceMath >= GAME_CONFIG.asiaMathTriggerScore));
 
     const isRestore = triggerMath ? false : this.streak.fullRestoreArmed;
     let modifiers: AsiaModifierId[] = [];
@@ -1263,6 +1276,8 @@ export class StackTowerEngine {
       modifiers = drawNextAsiaModifiers(this.asiaDirector, {
         isFullRestore: isRestore,
         blockIndex: target.index + 1,
+        combo: this.streak.combo,
+        score: this.score,
       });
     }
     this.activeModifiers = modifiers;
@@ -1357,7 +1372,9 @@ export class StackTowerEngine {
       this.pendingGameOverTimer > 0 ||
       this.resetActive ||
       this.activeMathQuiz ||
-      this.celebration
+      this.celebration ||
+      this.activeBlockElapsed < 0.22 ||
+      this.activeFade < 0.55
     ) {
       return;
     }
@@ -1384,7 +1401,6 @@ export class StackTowerEngine {
     this.activeBlock = null;
 
     if (res.outcome === 'vanished') {
-      // Modifier 7: vanishing block disappears harmlessly on hit (and even on miss, nothing bad happens!)
       if (res.overhang) {
         const idx = this.overhangCursor;
         this.overhangCursor = (this.overhangCursor + 1) % OVERHANG_POOL_SIZE;
@@ -1419,7 +1435,7 @@ export class StackTowerEngine {
     }
 
     if (res.outcome === 'slipped') {
-      // Modifier 6 (paired with 5): slides off by hyper-speed momentum; no score or streak change
+      // Modifier 6 (paired with any other modifier): slides off by momentum; no score or streak change
       if (res.overhang) {
         const idx = this.overhangCursor;
         this.overhangCursor = (this.overhangCursor + 1) % OVERHANG_POOL_SIZE;
@@ -1460,7 +1476,8 @@ export class StackTowerEngine {
     }
 
     if (res.outcome === 'cursed') {
-      // Modifier 4: cursed block reduces score (steps back troll decimals inside 49..50, else -1)
+      // Modifier 4: cursed block reduces score (steps back troll decimals inside 29..30 or 49..50, else -1);
+      // dropping from 0 to -1 shatters the base pedestal and triggers an unfair game over.
       this.score = penalizeAsiaScore(this.score, this.asiaMode, this.asiaGoal);
       this.targetLevel = Math.max(0, this.score);
       this.callout = {
@@ -1499,13 +1516,16 @@ export class StackTowerEngine {
           this.placedFlashAttr.needsUpdate = true;
         }
       } else {
-        // Shattering at score 0 drops below 0 → hide base slab cleanly as defeat plays
         this.placedMesh.count = 0;
       }
 
       if (this.score < 0) {
         this.targetCamRoll = 0;
-        const go = computeGameOverCamera(Math.max(1, this.blocks.length), this.viewWidth, this.viewHeight);
+        const go = computeGameOverCamera(
+          Math.max(1, this.blocks.length),
+          this.viewWidth,
+          this.viewHeight,
+        );
         this.camTargetY = go.targetY;
         this.camTargetZoom = go.zoom;
         this.pendingGameOverTimer = 0.44;
@@ -1540,7 +1560,6 @@ export class StackTowerEngine {
     if (res.outcome === 'missed') {
       this.trauma = Math.min(1, this.trauma + 0.45);
       this.targetCamRoll = 0;
-      // Begin smooth full-tower showcase pullback during the brief defeat beat
       const go = computeGameOverCamera(this.blocks.length, this.viewWidth, this.viewHeight);
       this.camTargetY = go.targetY;
       this.camTargetZoom = go.zoom;
@@ -1554,7 +1573,7 @@ export class StackTowerEngine {
 
     this.pushPlacedBlock(placed, true, isPerfect);
     this.score = advanceAsiaScore(this.score, this.asiaMode, this.asiaGoal);
-    if (this.asiaMode) {
+    if (this.asiaMode && this.asiaGoal === 100) {
       this.stacksSinceMath += 1;
     }
     this.targetLevel = Math.max(0, this.score);
@@ -1606,7 +1625,6 @@ export class StackTowerEngine {
       this.callout = null;
     }
 
-    // Seed ambient fireflies & stars scaled to tower height + cut area
     const ambientAdd = isPerfect ? 7 : Math.round(3 + res.cutAreaRatio * 10);
     this.particles.seedAmbient(ambientAdd, topFaceY - 2, topFaceY + 12, placed.cx + ox, placed.cz + oz);
 
@@ -1839,9 +1857,16 @@ export class StackTowerEngine {
       const a = this.activeBlock;
       const target = this.blocks[this.blocks.length - 1];
       const mod2Active = this.asiaMode && this.activeModifiers.includes(2);
+      this.activeBlockElapsed += simDt;
+
+      // Gradually accelerate normal-speed Asia blocks (excluding Mod 1 & Mod 5) so players can't stall timing
+      const normalSpeedMult = this.asiaMode
+        ? computeAsiaNormalSpeedMultiplier(this.activeBlockElapsed, a.index, this.activeModifiers)
+        : 1;
+      const effectiveSpeed = a.speed * normalSpeedMult;
 
       if (mod2Active) {
-        const angularRate = a.speed / Math.max(2, a.swingRadius);
+        const angularRate = effectiveSpeed / Math.max(2, a.swingRadius);
         this.towerPhase += angularRate * this.towerSpeedRatio * simDt;
         const nextOff = computeTowerOffset(a.axis, a.swingRadius, this.towerPhase);
         if (a.axis === 'x') {
@@ -1880,7 +1905,6 @@ export class StackTowerEngine {
         );
         hesitating = result.hesitating;
 
-        // If a Snake-wrap flipped the axis, keep the block's rail centered at the tower's resting center
         if (result.axisFlipped && target) {
           a.swingCenter = a.axis === 'x' ? target.cx : target.cz;
           if (mod2Active) {
@@ -1910,13 +1934,12 @@ export class StackTowerEngine {
         }
       } else {
         const curPos = a.axis === 'x' ? a.cx : a.cz;
-        const next = stepOscillation(curPos, a.direction, a.swingCenter, a.swingRadius, a.speed, simDt);
+        const next = stepOscillation(curPos, a.direction, a.swingCenter, a.swingRadius, effectiveSpeed, simDt);
         a.direction = next.dir;
         if (a.axis === 'x') a.cx = next.pos;
         else a.cz = next.pos;
       }
 
-      // Keep the non-moving axis aligned with the settling tower column
       if (target) {
         if (a.axis === 'x') a.cz = targetWorldCz;
         else a.cx = targetWorldCx;
@@ -1946,7 +1969,6 @@ export class StackTowerEngine {
         }
       }
 
-      // Subtle alignment cue brightening when active slab glides near perfect center of the target
       const activeAxisPos = a.axis === 'x' ? a.cx : a.cz;
       const targetAxisCenter = a.axis === 'x' ? targetWorldCx : targetWorldCz;
       const distToCenter = Math.abs(activeAxisPos - targetAxisCenter);
@@ -2236,6 +2258,7 @@ export class StackTowerEngine {
     document.body.dataset.asiaModifiers = this.activeModifiers.join(',');
     document.body.dataset.cameraShift = this.cameraShiftSlot;
     document.body.dataset.stacksSinceMath = String(this.stacksSinceMath);
+    document.body.dataset.combo = String(this.streak.combo);
     document.body.dataset.mathQuiz = this.activeMathQuiz ? String(this.activeMathQuiz.id) : '';
     document.body.dataset.celebration = this.celebration
       ? `${this.celebration.kind}:${this.celebration.step}`
